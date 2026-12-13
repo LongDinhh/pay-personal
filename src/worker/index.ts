@@ -9,6 +9,7 @@ import { tagRequest } from './transaction-tags';
 import { passkeyRequest } from './passkeys';
 import { debtRequest, linkedDebt } from './debts';
 import { finishTelegramQrSessions } from './telegram-transport';
+import { parseShortcutForm } from './shortcut-form';
 import { telegramRequest } from './telegram-api';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
@@ -1135,7 +1136,10 @@ async function handleApiRequest(
     const auth = await verifyIngestAuth(request, rawBody, env);
     if (!auth.ok) return json({ error: auth.reason || 'Unauthorized' }, 401);
 
-    const parsedBody = parseInboundWebhookBody(rawBody, request.headers.get('content-type') || '');
+    const contentType = request.headers.get('content-type') || '';
+    const parsedBody = contentType.split(';', 1)[0].trim().toLowerCase() === 'multipart/form-data'
+      ? await parseShortcutForm(rawBody, contentType)
+      : parseInboundWebhookBody(rawBody, contentType);
     if (!parsedBody) {
       return json({ error: 'Payload không phải JSON hoặc văn bản thông báo hợp lệ' }, 400);
     }

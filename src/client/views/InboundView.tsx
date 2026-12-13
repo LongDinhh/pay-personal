@@ -1,4 +1,4 @@
-import { IphoneDevices } from './IphoneDevices';
+import { IphoneDevices, IphoneGuide, IphoneWebhookGuide } from './IphoneDevices';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
@@ -105,6 +105,7 @@ export function InboundView({
 }) {
   const [subTab, setSubTab] = useState<'guide' | 'sandbox' | 'events'>('guide');
   const [guideClient, setGuideClient] = useState<'iphone' | 'gmail' | 'macrodroid' | 'json'>('iphone');
+  const [iphoneMode, setIphoneMode] = useState<'webhook' | 'device'>('webhook');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [pendingConfirms, setPendingConfirms] = useState<InboundEventRecord[]>([]);
   const [events, setEvents] = useState<InboundEventRecord[]>([]);
@@ -567,8 +568,10 @@ export function InboundView({
           </div>
 
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {/* Shared URL & Key Box for Webhook Clients */}
-            {guideClient !== 'gmail' && guideClient !== 'iphone' && (
+            {guideClient === 'iphone' && (
+              <IphoneGuide mode={iphoneMode} onChange={mode => { setShowApiKey(false); setIphoneMode(mode); }} />
+            )}
+            {guideClient !== 'gmail' && (guideClient !== 'iphone' || iphoneMode === 'webhook') && (
               <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -620,7 +623,7 @@ export function InboundView({
               </div>
             )}
 
-            {guideClient === 'iphone' && <IphoneDevices />}
+            {guideClient === 'iphone' && (iphoneMode === 'webhook' ? <IphoneWebhookGuide /> : <IphoneDevices />)}
 
             {/* Tab 2: Cloudflare Email Routing Fixed Domain + Auto-Bind + Gmail Auto-Forwarding */}
             {guideClient === 'gmail' && (

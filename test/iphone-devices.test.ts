@@ -185,7 +185,21 @@ describe('iPhone: unverified, write-only per-device inbox', () => {
     expect(ui).toContain("window.location.origin + '/iphone-setup/'");
     expect(ui).toContain('QRCode.toDataURL(help,');
     expect(ui).not.toMatch(/ingest_api_key|sessionStorage|localStorage|location\.href/);
-    expect(read('public/iphone-setup/index.html')).not.toMatch(/<script|<img|<form|<link|ppi_|https?:\/\//i);
+    const help = read('public/iphone-setup/index.html');
+    const sample = 'https://www.icloud.com/shortcuts/f3495ec4ce6a4e509ebf2fed636c88d7';
+    expect(help).toContain('href="' + sample + '"');
+    expect(ui).toContain('href="' + sample + '"');
+    expect(help.replace(sample, '')).not.toMatch(/<script|<form|<link|ppi_|pp_live_|https?:\/\//i);
+    expect(help).toContain("img-src 'self'");
+    expect(help).toContain('/api/ingest/webhook');
+    expect(help).not.toMatch(/event_id|X-PP-Device-Key/);
+    expect(ui).toContain("guide + 'device.html'");
+    const deviceHelp = read('public/iphone-setup/device.html');
+    expect(deviceHelp).toContain('/api/ingest/iphone');
+    expect(deviceHelp).not.toMatch(/<script|<img|<form|<link|ppi_|pp_live_|https?:\/\//i);
+    expect([...help.matchAll(/<img [^>]*src="([^"]+)"/gi)].map(match => match[1])).toEqual([
+      '../anh-thong-bao-iphone.png', '../hd-cau-hinh-nhan-thong-bao-iphone.png',
+    ]);
     expect(read('public/sw.js')).toContain("pathname.startsWith('/iphone-setup')");
   });
 });

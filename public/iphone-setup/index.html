@@ -5,40 +5,110 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Pay Personal · Nhận tin từ iPhone</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Hướng dẫn Phím tắt iPhone · Pay Personal</title>
   <style>
-    body{margin:0 auto;padding:28px 22px 48px;max-width:620px;background:#f6f7f2;color:#18332e;font:17px/1.55 system-ui,sans-serif}
-    h1{font-size:1.8rem;line-height:1.18;margin:10px 0}h2{font-size:1.12rem;margin:0 0 10px}
-    small{letter-spacing:.09em;font-weight:700;color:#126652}
-    section{background:white;padding:18px;border:1px solid #d6e4dd;border-radius:16px;margin:18px 0}
-    code{font-size:.94em;color:#074f42;overflow-wrap:anywhere}p{margin:8px 0}li{margin:7px 0}ul{padding-left:1.25em}
+    *{box-sizing:border-box}
+    body{margin:auto;max-width:850px;padding:30px clamp(14px,4vw,32px) 48px;background:#f5f7f5;color:#193932;font:16px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+    header{padding:0 4px}small{font-weight:750;color:#106852;letter-spacing:.09em}
+    h1,h2{line-height:1.25;margin:0 0 12px}h1{font-size:clamp(1.65rem,5vw,2rem);margin-top:8px}
+    h2{font-size:1.18rem}p{margin:8px 0}a{color:#08604b;text-underline-offset:3px}
+    .actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px;margin-top:16px}
+    .sample{display:inline-block;padding:11px 16px;border-radius:10px;background:#08604b;color:white;font-weight:650;text-decoration:none}
+    .sample:hover,.sample:focus-visible{background:#064335}
+    section{margin-top:18px;background:white;border:1px solid #d9e4de;border-radius:16px;padding:clamp(16px,4vw,26px)}
+    ol{list-style:none;counter-reset:step;padding:0;margin:0}
+    li{position:relative;counter-increment:step;padding-left:40px}
+    li+li{margin-top:18px}
+    li::before{content:counter(step);position:absolute;left:0;top:-2px;background:#e2f3ea;color:#06634c;border-radius:50%;width:29px;text-align:center;font:bold 15px/29px system-ui}
+    li strong{display:block;margin-bottom:3px}
+    code{font:600 .92em/1.5 ui-monospace,monospace;color:#075641;user-select:all;-webkit-user-select:all}
+    table{border-collapse:collapse;text-align:left;width:100%;font-size:.94rem}
+    th,td{padding:11px 9px;border-bottom:1px solid #dae6df;vertical-align:top}
+    thead{background:#eaf5ef;color:#075641}
+    .shots{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .shots a{text-align:center;font-weight:650}
+    img{display:block;width:100%;height:auto;border-radius:12px;margin-top:8px}
+    .note,footer{font-size:.93rem;color:#466459;margin-top:14px}
+    summary{cursor:pointer;font-weight:650;padding:10px 0}
+    details+details{border-top:1px solid #d9e4de}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eff7f3;padding:14px;border-radius:10px}
+    @media(max-width:600px){
+      .shots{grid-template-columns:1fr;gap:24px}
+      thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      table,tbody,tr,td,th{display:block}
+      tr{display:grid;grid-template-columns:1fr auto;border-top:1px solid #dae6df;padding:10px 0;gap:4px 8px}
+      th,td{padding:0;border:0}
+      td:nth-child(2){color:#466459;font-size:.85rem}
+      td:last-child{grid-column:1/-1}
+    }
   </style>
 </head>
 <body>
-  <small>PAY PERSONAL · IPHONE</small>
-  <h1>Gửi tin báo tiền vào</h1>
-  <p>Trang này chỉ hướng dẫn. Không nhập khóa tại đây. Tin từ điện thoại chưa phải bằng chứng ngân hàng và không tự thanh toán đơn.</p>
+  <header id="webhook">
+    <small>PAY PERSONAL · IPHONE</small>
+    <h1>Cài đặt Phím tắt iPhone</h1>
+    <p>Trong Pay Personal, mở <b>Kết nối nhận tin → Hướng dẫn kết nối → iPhone → Ghi sổ · Webhook cũ</b>. Bạn sẽ cần đường dẫn ở ô 1 và mã kết nối ở ô 2.</p>
+    <div class="actions">
+      <a class="sample" href="https://www.icloud.com/shortcuts/f3495ec4ce6a4e509ebf2fed636c88d7" target="_blank" rel="noopener noreferrer">Mở Phím tắt mẫu trên iCloud ↗</a>
+      <a href="#images">Xem ảnh TPBank và MoMo ↓</a>
+    </div>
+    <p class="note">Mở mẫu <b>Thông báo Bank - ptn1411</b> trên iPhone. Trước khi chạy, kiểm tra các tác vụ và thay URL cùng <code>X-Api-Key</code> bằng thông tin của bạn trong Phím tắt.</p>
+  </header>
   <section>
-    <h2>1. Chuẩn bị riêng cho từng máy</h2>
-    <p>Trong Pay Personal, mở Kết nối nhận tin báo tiền → iPhone. Đặt tên, chọn một tài khoản đã lưu, tạo và chép khóa riêng. Không dùng khóa API chung.</p>
-    <p>Không chụp ảnh, chia sẻ hoặc đồng bộ Phím tắt chứa khóa sang máy khác. Nếu mất khóa, thu hồi rồi cấp mới.</p>
+    <ol>
+      <li><strong>Chọn ứng dụng báo tiền</strong>
+        Mở <b>Phím tắt → Tự động hóa → +</b>. Nếu có mục <b>Thông báo</b>, chọn ứng dụng ngân hàng hoặc ví, lọc tin giao dịch và bật tự động hóa. Nếu máy không có mục này, chọn hoặc dán văn bản thủ công.</li>
+      <li><strong>Thêm “Lấy nội dung của URL”</strong>
+        Dán đường dẫn ở ô 1 và đổi <b>Phương thức</b> thành <code>POST</code>.</li>
+      <li><strong>Điền tiêu đề và biểu mẫu</strong>
+        Trong <b>Tiêu đề</b>, thêm <code>X-Api-Key</code> và dán mã ở ô 2. Chọn <b>Yêu cầu nội dung → Biểu mẫu</b>, rồi thêm hai trường Văn bản theo bảng dưới đây.</li>
+    </ol>
   </section>
   <section>
-    <h2>2. Tạo Phím tắt gửi một tin</h2>
-    <p>Chỉ chọn văn bản thông báo tiền vào mà bạn được phép xử lý. Nếu iOS không cung cấp văn bản tự động, chọn hoặc dán thủ công. Không chuyển tiếp toàn bộ hộp tin hoặc OTP.</p>
-    <ul>
-      <li>Tạo một UUID mới cho mỗi tin. Khi thử lại phải dùng đúng UUID ban đầu và cùng nội dung.</li>
-      <li>Thêm “Lấy nội dung của URL”, chọn <b>POST</b>. Chép URL HTTPS từ ô “URL nhận tin iPhone” trong Pay Personal. URL phải kết thúc bằng <code>/api/ingest/iphone</code>.</li>
-      <li>Tiêu đề <code>X-PP-Device-Key</code>: dán khóa riêng của máy. Không đặt khóa trong URL hay nội dung.</li>
-      <li>Yêu cầu nội dung → <b>JSON</b>. Hai trường văn bản: <code>event_id</code> là UUID vừa tạo, <code>message</code> là một tin tiền vào có ngân hàng và đầy đủ số tài khoản.</li>
-    </ul>
+    <h2>Các ô cần điền</h2>
+    <table>
+      <thead><tr><th>Mục</th><th>Kiểu</th><th>Giá trị</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">URL</th><td>Đường dẫn</td><td>Dán toàn bộ URL ở ô 1, kết thúc bằng <code>/api/ingest/webhook</code></td></tr>
+        <tr><th scope="row">Phương thức</th><td>Chọn sẵn</td><td><code>POST</code></td></tr>
+        <tr><th scope="row"><code>X-Api-Key</code></th><td>Tiêu đề</td><td>Dán mã kết nối ở ô 2</td></tr>
+        <tr><th scope="row"><code>title</code></th><td>Văn bản</td><td>Gõ <code>Iphone</code> hoặc tên máy</td></tr>
+        <tr><th scope="row"><code>message</code></th><td>Văn bản</td><td>Chọn biến <b>Thông báo</b> màu xanh</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Ở ô <code>message</code>, hãy chọn biến thay vì gõ chữ “Thông báo”. Để Phím tắt tự đặt Content-Type khi dùng Biểu mẫu.</p>
   </section>
   <section>
-    <h2>3. Kiểm tra trong Pay Personal</h2>
-    <p>Bấm Làm mới trong mục iPhone. <code>review</code>: đã nhận để đối chiếu. <code>duplicate</code>: máy gửi lại hoặc trùng tham chiếu, không thêm dòng mới.</p>
-    <p>401: kiểm tra khóa. 409: mã có dữ liệu mâu thuẫn. 422: cần đúng một tin tiền vào có đầy đủ số tài khoản đã chọn. 429: đợi rồi thử lại, không đổi mã.</p>
-    <p>Đối chiếu với sao kê gốc trước khi giao hàng. Thu hồi khóa trên màn hình quản trị khi đổi hoặc mất điện thoại.</p>
+    <h2>Ảnh cấu hình trên iPhone</h2>
+    <div id="images" class="shots">
+      <a href="../anh-thong-bao-iphone.png" target="_blank" rel="noreferrer">TPBank Mobile
+        <img src="../anh-thong-bao-iphone.png" width="589" height="1280" alt="Phím tắt TPBank với hai trường title và message">
+      </a>
+      <a href="../hd-cau-hinh-nhan-thong-bao-iphone.png" target="_blank" rel="noreferrer">MoMo
+        <img src="../hd-cau-hinh-nhan-thong-bao-iphone.png" width="589" height="1280" alt="Phím tắt MoMo gửi POST dạng Biểu mẫu">
+      </a>
+    </div>
+    <p class="note">Chạm vào ảnh để phóng to. Lấy URL và mã của bạn trong Pay Personal, không chép từ ảnh.</p>
   </section>
+  <section>
+    <h2>Cách gửi khác</h2>
+    <details>
+      <summary>Gửi dạng Tệp · text/plain</summary>
+      <p>Giữ URL, POST và X-Api-Key như trên. Thêm tiêu đề <code>Content-Type</code> với giá trị <code>text/plain; charset=utf-8</code>. Chọn <b>Tệp</b> rồi truyền thẳng biến <b>Thông báo</b>.</p>
+    </details>
+    <details>
+      <summary>Gửi dạng JSON</summary>
+      <p>Giữ URL, POST và X-Api-Key như trên. Chọn <b>JSON</b> và thêm hai trường Văn bản. Thay phần trong ngoặc vuông bằng biến Thông báo.</p>
+      <pre><code>{
+  "title": "Iphone",
+  "message": "[biến Thông báo]"
+}</code></pre>
+    </details>
+  </section>
+  <footer>
+    <p>Kiểm tra tin mới trong <b>Nhật ký tin nhận</b> và <b>Lịch sử giao dịch</b>. Nếu gặp lỗi 401, kiểm tra lại mã ở ô 2.</p>
+    <p>Webhook có thể ghi sổ và kích hoạt gửi tin đi. Chỉ dùng trên máy bạn quản lý. Không chuyển tiếp OTP hoặc chia sẻ Phím tắt đã dán khóa.</p>
+  </footer>
 </body>
 </html>

@@ -26,7 +26,7 @@ Sao lưu và thử khôi phục trên D1 riêng trước khi nâng cấp từ 00
   - **Hộp thư đến**: đọc lại nội dung email đã gửi vào (ngân hàng, xác nhận Gmail, thư bị chặn giả mạo hoặc nằm ngoài whitelist), gồm người gửi, người nhận, tiêu đề và thân thư.
 - **Nhận biến động qua HTTP Webhook (`POST /api/ingest/webhook` & `/api/ingest/email`)**
   - Xác thực bằng `X-Api-Key` (so sánh thời gian hằng) hoặc chữ ký `X-Webhook-Signature` / `X-SePay-Signature` (`HMAC-SHA256`).
-  - Hỗ trợ **Phím tắt iPhone** (`Form` / `text/plain`), **Android MacroDroid** (`application/x-www-form-urlencoded`), **SePay 12 trường**, **Nested JSON** và **Custom JSON**.
+  - Hỗ trợ **Phím tắt iPhone** qua webhook cũ (`Form` URL-encoded hoặc multipart với `title` và `message`, `text/plain`, JSON, [hướng dẫn có ảnh](public/iphone-setup/index.html)), **Android MacroDroid** (`application/x-www-form-urlencoded`), **SePay 12 trường**, **Nested JSON** và **Custom JSON**.
   - Tự động tách chuỗi gộp nhiều thông báo ngân hàng và chống trùng khi quét lại màn hình.
 - **Chống trùng 2 lớp & Tách mã đơn hàng thông minh**
   - Lớp 1: Khoá duy nhất `(channel, external_event_id)` trên bảng `inbound_events`.
