@@ -1,8 +1,11 @@
 /// <reference types="vite/client" />
 import { useState } from 'react';
-import { BookOpen, ChevronDown } from 'lucide-react';
+import { BookOpen, ChevronDown, Download } from 'lucide-react';
 import template from '../../../plugins/pay-personal-woocommerce/adapter/ppwc-v1.template?raw';
+import pluginUrl from '../../../plugins/releases/pay-personal-woocommerce-v0.2.1.zip?url';
 import { CopyButton } from '../components/Toast';
+
+const pluginFile = 'pay-personal-woocommerce-v0.2.1.zip';
 
 export function WooCommerceGuide() {
   const [plugin, setPlugin] = useState<'personal' | 'sepay'>('personal');
@@ -25,8 +28,12 @@ export function WooCommerceGuide() {
         {plugin === 'personal' ? (
           <>
             <p><strong>Pay Personal 0.2.1 chỉ dùng trên cửa hàng thử nghiệm.</strong> Sao lưu trước khi cài. Dùng PHP 8.1 trở lên, bật WooCommerce và chọn tiền tệ VND.</p>
+            <a className="btn btn-primary woo-download" href={pluginUrl} download={pluginFile}>
+              <Download size={16} aria-hidden="true" />
+              Tải plugin WooCommerce
+            </a>
             <ol>
-              <li>Trong WordPress, vào <strong>Plugin → Cài plugin → Tải plugin lên</strong>. Chọn <code>pay-personal-woocommerce-v0.2.1.zip</code>, bấm <strong>Cài đặt ngay → Kích hoạt</strong>.</li>
+              <li>Trong WordPress, vào <strong>Plugin → Cài plugin → Tải plugin lên</strong>. Chọn tệp <code>{pluginFile}</code> vừa tải, giữ nguyên định dạng ZIP. Bấm <strong>Cài đặt ngay → Kích hoạt</strong>.</li>
               <li>Vào <strong>WooCommerce → Cài đặt → Thanh toán → Pay Personal</strong>. Chọn ngân hàng, nhập đủ số tài khoản thử, tên chủ tài khoản và hạn chuyển khoản. Giữ nguyên số 0 đầu.</li>
               <li>Trong Pay Personal, mở <strong>Báo đơn tự động → Thêm địa chỉ nhận đơn</strong>. Đặt tên, chọn <strong>Chỉ khi có Tiền vào (+)</strong>. Nhập URL bên dưới, thay tên miền và đường dẫn bằng địa chỉ WordPress của bạn.
                 <pre className="code-block">https://shop.example.com/wp-json/pay-personal/v1/webhook</pre>

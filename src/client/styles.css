@@ -2071,7 +2071,14 @@ dialog.modal-box {
 .woo-guide ol { padding-left: 22px; }
 .woo-guide li + li { margin-top: 10px; }
 .woo-guide .code-block { margin-top: 8px; }
-.woo-guide a { color: var(--brand-ink); text-decoration: underline; }
+.woo-guide a:not(.btn) { color: var(--brand-ink); text-decoration: underline; }
+.woo-guide .woo-download {
+  max-width: 100%;
+  height: auto;
+  min-height: 38px;
+  white-space: normal;
+  text-decoration: none;
+}
 
 .woo-options {
   display: flex;
