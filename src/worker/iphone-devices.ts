@@ -89,9 +89,18 @@ export async function iphoneIngress(
   const usable = /^[A-Z0-9][A-Z0-9._:/-]{5,127}$/.test(ref) && /[0-9]/.test(ref)
     && !/^(?:PP[0-9]+|0+)$/.test(ref) && ref !== account && ref !== String(amount)
     && ref !== parsed.order_id?.toUpperCase() && message.toUpperCase().includes(ref);
+  // An ACB push without a bank reference can still be an exact replay.
+  // Keep this key private to the inbox. Never expose it as bank evidence.
+  let receiptKey = usable ? device.bank_code + ':' + account + ':' + ref : null;
+  if (!ref && device.bank_code === 'ACB' && parsed.transaction_date && parsed.balance_after && parsed.description) {
+    const normalized = message.normalize('NFC').replace(/\s+/g, ' ');
+    const push = /\bTK [0-9]{6,19} *\( *VND *\) *\+ *[0-9.,]+ *(?:VND|đ|₫)? l[uú]c (\d{1,2}:\d{2}(?::\d{2})?[, ]+\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\.? S[oố] d[uư] *:? *[0-9.,]+ GD *: *(.+)$/i.exec(normalized);
+    if (push) {
+      receiptKey = ['acb-push-v1', account, amount, push[1], parsed.balance_after, push[2]].join('|');
+    }
+  }
   const [eventHash, payloadHash, receiptHash] = await Promise.all([
-    sha256Hex(eventId), sha256Hex(message),
-    usable ? sha256Hex(device.bank_code + ':' + account + ':' + ref) : null,
+    sha256Hex(eventId), sha256Hex(message), receiptKey ? sha256Hex(receiptKey) : null,
   ]);
   const now = new Date().toISOString();
   // Conditional INSERTs re-check revocation and the original account inside

@@ -189,3 +189,28 @@ describe('iPhone: unverified, write-only per-device inbox', () => {
     expect(read('public/sw.js')).toContain("pathname.startsWith('/iphone-setup')");
   });
 });
+
+it('groups complete ACB push replays without using amount alone or inventing a bank reference', async () => {
+  const a = await create(), b = await create('Other phone'), c = await create('Other account', 2);
+  const sms = 'TK 10203040(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: GHI NO DH1234';
+  await expectStatus(send(a.key, 'acb-sms-01', sms), 'review');
+  await expectStatus(send(a.key, 'acb-sms-02', sms), 'duplicate');
+  await expectStatus(send(b.key, 'acb-sms-03', sms.replace('(VND)', '( VND )')), 'duplicate');
+  expect((await send(b.key, 'acb-sms-03', sms.replace('74,611', '76,611'))).status).toBe(409);
+  await expectStatus(send(a.key, 'acb-sms-04', sms.replace('74,611', '76,611')), 'review');
+  await expectStatus(send(a.key, 'acb-sms-05', sms.replace('22:19', '22:20')), 'review');
+  await expectStatus(send(a.key, 'acb-sms-06', sms.replace('DH1234', 'DH1235')), 'review');
+  await expectStatus(send(c.key, 'acb-sms-07', sms.replace('10203040', '55203040')), 'review');
+  const debit = sms.replace('+', '-').replace('GHI NO', 'CREDIT');
+  expect((await send(a.key, 'acb-sms-08', debit)).status).toBe(422);
+  const weak = sms.replace(' So du 74,611.', '');
+  await expectStatus(send(a.key, 'acb-sms-09', weak), 'review');
+  await expectStatus(send(b.key, 'acb-sms-10', weak), 'review');
+  const seconds = sms.replace('luc 22:19', 'lúc 22:19:31').replace('So du', 'Số dư');
+  await expectStatus(send(a.key, 'acb-sms-11', seconds), 'review');
+  await expectStatus(send(b.key, 'acb-sms-12', seconds.normalize('NFD')), 'duplicate');
+  const list = await inbox();
+  expect(list.observations).toHaveLength(8);
+  expect(list.observations.every(row => !row.reference_tail)).toBe(true);
+  expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM transactions').first('n')).toBe(0);
+});

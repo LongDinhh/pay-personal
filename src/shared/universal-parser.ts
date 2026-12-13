@@ -1500,7 +1500,7 @@ export const UNIVERSAL_PARSER_PRESETS: Array<Omit<UniversalParserRule, 'id' | 'o
     name: 'ACB SMS / App TK(VND) Regex chuẩn',
     mode: 'regex',
     regex_pattern:
-      'ACB:\\s*TK\\s+(?<account>[0-9xX*]{6,19})(?:\\((?<currency>[A-Z]{3})\\))?\\s*(?<amount>[+-]\\s*[0-9.,]+)\\s*(?:luc|lúc)\\s+(?<occurredAt>[0-9:]+\\s+[0-9/]+)\\.?\\s*So\\s+du\\s+(?<balance>[0-9.,]+)\\.?\\s*GD:\\s*(?<description>[^\\r\\n]+)',
+      'ACB:\\s*TK\\s+(?<account>[0-9xX*]{6,19})(?:\\s*\\(\\s*(?<currency>[A-Z]{3})\\s*\\))?\\s*(?<amount>[+-]\\s*[0-9.,]+)\\s*(?:luc|lúc)\\s+(?<occurredAt>[0-9:]+\\s+[0-9/]+)\\.?\\s*So\\s+du\\s+(?<balance>[0-9.,]+)\\.?\\s*GD:\\s*(?<description>[^\\r\\n]+)',
     template_pattern: 'ACB: TK {account}({currency}) {amount} luc {occurredAt}. So du {balance}. GD: {description}',
     builder_fields: [],
     field_mappings: {},

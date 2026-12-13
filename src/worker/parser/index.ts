@@ -1,4 +1,4 @@
-import type { ForwardConfirmationResult, ParsedTransactionResult, TransactionDirection } from '../../shared/types';
+import type { ForwardConfirmationResult, ParsedTransactionResult } from '../../shared/types';
 import { findBank } from '../../shared/banks';
 
 const BANK_REF_RE =
@@ -492,14 +492,11 @@ function parseAcbEmail(
 
   let rawAmount: string | null = null;
   let rawBalance: string | null = null;
-  let directionHint: TransactionDirection | null = null;
 
   for (const [rawKey, val] of Object.entries(tableFields)) {
     const k = normalizeKey(rawKey);
     if (k.includes('giaodichmoinhat') || k.includes('latesttransaction')) {
       rawAmount = val;
-      if (/ghi có|credit/i.test(val)) directionHint = 'credit';
-      else if (/ghi nợ|debit/i.test(val)) directionHint = 'debit';
     } else if (k.includes('noidung') || k.includes('content')) {
       res.description = val.trim();
     } else if (k.includes('sodumoi') || k.includes('updatedaccountbalance')) {
@@ -509,8 +506,10 @@ function parseAcbEmail(
 
   // ACB SMS / App Push format:
   // "ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: ..."
-  const smsHeaderMatch = cleanText.match(
-    /\bTK\s+([0-9xX*]{6,19})(?:\s*\(([A-Za-z]{3})\))?\s*([+-]\s*[0-9][0-9.,]*)\s*(?:VND|vnd|đ|Đ|₫)?(?:\s+(?:luc|lúc)\s+(\d{1,2}:\d{2}(?::\d{2})?[,\s]+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?|[^\r\n.]+))?/i,
+  // Only the bank's amount field can supply a direction. Never inspect the memo.
+  const header = cleanText.split(/\bGD\s*:|(?:n[oộ]i dung giao d[iị]ch|content)\s*:/i, 1)[0];
+  const smsHeaderMatch = header.match(
+    /\bTK\s+([0-9xX*]{6,19})(?:\s*\(\s*([A-Za-z]{3})\s*\))?\s*([+-]\s*[0-9][0-9.,]*)\s*(?:VND|vnd|đ|Đ|₫)?(?:\s+(?:luc|lúc)\s+(\d{1,2}:\d{2}(?::\d{2})?[,\s]+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?|[^\r\n.]+))?/i,
   );
   if (smsHeaderMatch) {
     if (!res.account_number) res.account_number = smsHeaderMatch[1].trim();
@@ -518,14 +517,10 @@ function parseAcbEmail(
   }
 
   if (!rawAmount) {
-    const m = cleanText.match(
-      /(?:giao d[iị]ch m[oớ]i nh[aấ]t|latest transaction)[:\s]*(?:ghi c[oó]|ghi n[oợ]|credit|debit)?[:\s]*([+-]?\s*[0-9.,]{1,20}\s*(?:đ|vnd|d)?)/i,
+    const m = header.match(
+      /(?:giao d[iị]ch m[oớ]i nh[aấ]t|latest transaction)[:\s]*((?:ghi c[oó]|ghi n[oợ]|credit|debit)?[:\s]*[+-]?\s*[0-9.,]{1,20}\s*(?:đ|vnd|d)?)/i,
     );
     if (m) rawAmount = m[1];
-  }
-  if (!directionHint) {
-    if (/ghi c[oó]|credit/i.test(cleanText)) directionHint = 'credit';
-    else if (/ghi n[oợ]|debit/i.test(cleanText)) directionHint = 'debit';
   }
   if (!rawBalance) {
     const m =
@@ -581,11 +576,12 @@ function parseAcbEmail(
     }
   }
 
-  const parsedAmt = parseNumericVnd(rawAmount);
+  const signedAmount = rawAmount?.match(/[+-]\s*[0-9][0-9.,]*/)?.[0];
+  const parsedAmt = parseNumericVnd(signedAmount || rawAmount);
   const parsedBal = parseNumericVnd(rawBalance);
   res.amount = parsedAmt.amount;
   res.balance_after = parsedBal.amount > 0 ? parsedBal.amount : null;
-  res.transaction_type = directionHint || parsedAmt.direction || 'credit';
+  res.transaction_type = parsedAmt.direction || 'credit';
   res.order_id = extractOrderId(res.description, customPrefixes) || extractOrderId(cleanText, customPrefixes);
   res.is_transaction = res.amount > 0;
   return res;
@@ -1003,7 +999,7 @@ export function parseBankEmail(input: {
     bodyProbe.includes('acb trân trọng thông báo') ||
     /(?:^|[\r\n])\s*acb\s*:/.test(bodyProbe) ||
     /\bacb\s*:\s*tk\b/.test(bodyProbe) ||
-    /\btk\s+[0-9x*]{6,19}\s*\(vnd\)\s*[+-]/.test(bodyProbe)
+    /\btk\s+[0-9x*]{6,19}\s*\(\s*vnd\s*\)\s*[+-]/.test(bodyProbe)
   ) {
     const acbRes = parseAcbEmail(html, text, input.customPrefixes);
     if (acbRes.is_transaction) return acbRes;

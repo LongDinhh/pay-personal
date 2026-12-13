@@ -30,7 +30,8 @@
 
 - Kết quả 202 `review`: đã nhận để xem xét, **không phải đã thanh toán**. 202 `duplicate`: không thêm dòng hiển thị. Gửi lại cùng mã sự kiện nhưng đổi nội dung hoặc cùng tham chiếu nhưng đổi số tiền: 409, đối chiếu thủ công.
 - 400: sai cấu trúc. 401: sai khóa, đã thu hồi hoặc liên kết tài khoản không còn hợp lệ. 413: quá lớn. 415: không phải JSON. 422: sai tài khoản, thiếu thông tin, nhiều tin hoặc không phải khoản ghi có. 429: giảm tốc và gửi lại đúng mã cũ. Tối đa 120 lần/phút trên mỗi khóa hợp lệ; sai khóa có giới hạn IP riêng.
-- Mỗi máy có vùng mã sự kiện riêng. Hai máy có thể gửi cùng một khoản: chỉ nhận diện trùng chéo máy nếu trình đọc tìm được tham chiếu đủ điều kiện ngay trong văn bản, cùng ngân hàng, đúng số tài khoản và cùng số tiền. Bản gửi thứ hai được giữ dưới dạng liên kết chống lặp. Khi thiếu tham chiếu, hai mã sự kiện khác nhau vẫn tạo hai dòng kể cả cùng số tiền, giờ và nội dung. Khóa máy không chứng minh nguồn ngân hàng; không suy ra mọi định dạng của mọi nhà cung cấp đều tách được.
+- Mỗi máy có vùng mã sự kiện riêng. Khi gửi lại, giữ nguyên mã sự kiện và thông báo. Nếu có mã tham chiếu ngân hàng hợp lệ, hệ thống so sánh theo ngân hàng và tài khoản giữa các máy.
+- Riêng tin ACB dạng TK (VND) không có tham chiếu, hộp thư nhận diện bản lặp khi khớp tài khoản, chiều tiền vào, số tiền, thời điểm, số dư sau giao dịch và nội dung GD. Nếu thiếu các dữ kiện này, hai mã sự kiện khác nhau vẫn tạo hai dòng. Hai tin có toàn bộ dữ kiện giống hệt nhau có thể chỉ hiện một dòng. Hãy kiểm tra sao kê khi cần phân biệt. Quy tắc này chỉ áp dụng cho hộp thư iPhone, không tạo mã tham chiếu ngân hàng hoặc xác nhận đơn.
 
 ## Kiểm tra và quay lui
 
