@@ -1,3 +1,4 @@
+import { publicEndpoint } from './direct-webhooks';
 import { iphoneAdmin, iphoneIngress } from './iphone-devices';
 import { STAFF_COOKIE, STAFF_TTL_SECONDS, staffAdminRequest, staffRequest } from './staff-accounts';
 import { readPreferences, writePreferences } from './preferences';
@@ -2438,14 +2439,19 @@ async function handleVisionVerifyReceipt(params: {
         ...w,
         secret_key: w.secret_key?.trim() ? maskSecretPreview(w.secret_key) : w.secret_key,
         api_key: w.api_key?.trim() ? maskSecretPreview(w.api_key) : w.api_key,
+        ...publicEndpoint(w),
       }));
       return json({ data: rules });
     }
     if (method === 'POST') {
       const body = await readJsonBody<Record<string, unknown>>(request);
+      if (body.payload_format === 'ladipage') {
+        if (body.url !== undefined) return json({ error: 'URL LadiPage chỉ được cấu hình trong Worker.' }, 400);
+        body.url = 'ladipage:disabled';
+      }
       if (!body.name || !body.url) return json({ error: 'Tên và URL là bắt buộc' }, 400);
       try {
-        assertAllowedWebhookUrl(String(body.url), allowLocal);
+        if (body.payload_format !== 'ladipage') assertAllowedWebhookUrl(String(body.url), allowLocal);
         body.http_method = normalizeWebhookMethod(body.http_method as string | undefined);
         const created = await createWebhook(env.DB, body);
         return json(
@@ -2454,6 +2460,7 @@ async function handleVisionVerifyReceipt(params: {
               ...created,
               secret_key: created.secret_key?.trim() ? maskSecretPreview(created.secret_key) : created.secret_key,
               api_key: created.api_key?.trim() ? maskSecretPreview(created.api_key) : created.api_key,
+              ...publicEndpoint(created),
             },
           },
           201,
@@ -2475,13 +2482,14 @@ async function handleVisionVerifyReceipt(params: {
         if (body.http_method !== undefined) {
           body.http_method = normalizeWebhookMethod(body.http_method as string | undefined);
         }
-        const updated = await updateWebhook(env.DB, whId, body, allowLocal);
+        const updated = await updateWebhook(env.DB, whId, body, allowLocal, env.LADIPAGE_WEBHOOK_URL);
         if (!updated) return json({ error: 'Webhook không tồn tại' }, 404);
         return json({
           data: {
             ...updated,
             secret_key: updated.secret_key?.trim() ? maskSecretPreview(updated.secret_key) : updated.secret_key,
             api_key: updated.api_key?.trim() ? maskSecretPreview(updated.api_key) : updated.api_key,
+            ...publicEndpoint(updated),
           },
         });
       } catch (err) {
@@ -2524,6 +2532,9 @@ async function handleVisionVerifyReceipt(params: {
       .first<Record<string, unknown>>();
     if (!existingRow) return json({ error: 'Không tìm thấy bản ghi gửi Webhook' }, 404);
     const existingDelivery = mapDeliveryRow(existingRow);
+    if (existingDelivery.url.startsWith('ladipage:')) {
+      return json({ error: 'Không gửi lại khoản thu LadiPage. Vui lòng đối chiếu đơn tại Ecom Store.' }, 409);
+    }
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     if (
@@ -4061,7 +4072,13 @@ const worker = {
     }
 
     if (env.ASSETS) {
-      const assetRes = await env.ASSETS.fetch(request);
+      let assetRes = await env.ASSETS.fetch(request);
+      // /docs is a React route. Some static bindings serve only concrete files,
+      // unlike Workers Assets with single-page-application fallback enabled.
+      if (assetRes.status === 404 && (url.pathname === '/docs' || url.pathname === '/docs/') &&
+          (request.method === 'GET' || request.method === 'HEAD')) {
+        assetRes = await env.ASSETS.fetch(new Request(new URL('/', url), request));
+      }
       const secured = withSecurityHeaders(assetRes);
       if (url.pathname === '/sw.js') {
         const headers = new Headers(secured.headers);

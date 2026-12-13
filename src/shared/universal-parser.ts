@@ -1,4 +1,5 @@
 import { findBank } from './banks';
+import { isExplicitZeroBalance, parseTransactionTime } from './transaction-values';
 import type {
   BuilderFieldExtractor,
   ParsedTransactionResult,
@@ -354,6 +355,7 @@ function escapeRegexLiteral(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const DATETIME_TOKEN = '[0-9TtZz+:./\\s-]{8,35}';
 const TEMPLATE_TOKENS: Record<string, string> = {
   amount:
     '(?<amount>[+-]?\\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[+-]?\\s*[0-9]{1,15}(?:[.,][0-9]{1,2})?)',
@@ -364,7 +366,7 @@ const TEMPLATE_TOKENS: Record<string, string> = {
   orderId: '(?<orderId>[A-Za-z0-9_-]{3,40})',
   currency: '(?<currency>[A-Za-z₫đĐ]{1,6})',
   direction: '(?<direction>[^\\r\\n]{1,32}?)',
-  occurredAt: '(?<occurredAt>[0-9T:./\\s-]{8,32})',
+  occurredAt: `(?<occurredAt>${DATETIME_TOKEN})`,
   senderName: '(?<senderName>[^\\r\\n]{1,80}?)',
   description_end: '(?<description>[^\\r\\n]+)',
   description_mid: '(?<description>[^\\r\\n]{1,240}?)',
@@ -441,7 +443,7 @@ function builderKindPattern(kind: BuilderFieldExtractor['kind']): string {
     case 'token':
       return '([A-Za-z0-9_.-]{3,48})';
     case 'datetime':
-      return '([0-9T:./\\s-]{8,32})';
+      return `(${DATETIME_TOKEN})`;
     case 'line':
     default:
       return '([^\\r\\n]+?)';
@@ -559,7 +561,8 @@ export function adaptInputSource(
         externalEventId = `tg:${chatObj?.id ?? 'chat'}:${msgObj.message_id}`;
       }
       if (typeof msgObj.date === 'number' && Number.isFinite(msgObj.date)) {
-        occurredAtHint = new Date(msgObj.date * 1000).toISOString();
+        const sentAt = new Date(msgObj.date * 1000);
+        if (Number.isFinite(sentAt.getTime())) occurredAtHint = sentAt.toISOString();
       }
     } else if (
       obj.sms_body !== undefined ||
@@ -659,9 +662,7 @@ export function adaptInputSource(
     }
   }
 
-  const normalizedText = normalizeNotificationInput(rawMessage, html);
-  const preStripSource = (rawMessage || '').trim() ? rawMessage : decodeBasicHtml(html || '');
-  const strippedIosNoise = stripIosNotificationArtifacts(preStripSource) !== preStripSource;
+  const { normalizedText, strippedIosNoise } = cleanNotificationInput(rawMessage, html);
   return {
     source: detectedSource || 'webhook',
     sender: sender || 'Unknown',
@@ -676,14 +677,20 @@ export function adaptInputSource(
 }
 
 /** Stage 2: Normalizes Unicode NFC, strips iOS bidi/zero-width artifacts & control chars, and enforces ReDoS length ceiling. */
-export function normalizeNotificationInput(rawMessage: string, html = ''): string {
+function cleanNotificationInput(rawMessage: string, html: string) {
   const source = (rawMessage || '').trim() ? rawMessage : decodeBasicHtml(html || '');
-  return stripIosNotificationArtifacts(source)
+  const stripped = stripIosNotificationArtifacts(source);
+  const normalizedText = stripped
     .normalize('NFC')
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
     .slice(0, MAX_PARSER_INPUT_CHARS)
     .trim();
+  return { normalizedText, strippedIosNoise: stripped !== source };
+}
+
+export function normalizeNotificationInput(rawMessage: string, html = ''): string {
+  return cleanNotificationInput(rawMessage, html).normalizedText;
 }
 
 /** Normalizes amounts across VN dot/comma thousand separators and US decimals. */
@@ -736,7 +743,7 @@ export function parseFlexibleAmount(raw: string | null | undefined): {
     parsedNum = Number(numStr);
   }
 
-  if (parsedNum === null || !Number.isFinite(parsedNum) || parsedNum <= 0) {
+  if (parsedNum === null || !Number.isFinite(parsedNum) || parsedNum <= 0 || parsedNum > Number.MAX_SAFE_INTEGER) {
     return { amount: null, directionHint };
   }
   const rounded = Math.abs(parsedNum);
@@ -746,51 +753,9 @@ export function parseFlexibleAmount(raw: string | null | undefined): {
   };
 }
 
-/** Normalizes VN/ISO date-time strings to `+07:00` or ISO-8601. */
+/** Interpret unzoned bank clocks in Vietnam; retain the instant of ISO inputs. */
 export function parseFlexibleDateTime(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const val = raw.trim();
-  if (!val) return null;
-
-  // 1. ISO-8601 / YYYY-MM-DD HH:mm(:ss)
-  const ymd = val.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{2}):(\d{2})(?::(\d{2}))?/);
-  if (ymd) {
-    const [, yyyy, mm, dd, hh, mi, ss = '00'] = ymd;
-    if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
-      return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
-    }
-  }
-
-  // 2. DD/MM/YYYY HH:mm(:ss)
-  const dmy = val.match(/(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})[,;\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-  if (dmy) {
-    const [, dd, mm, rawY, hh, mi, ss = '00'] = dmy;
-    const yyyy = rawY.length === 2 ? `20${rawY}` : rawY;
-    if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
-      return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
-    }
-  }
-
-  // 3. HH:mm(:ss) DD/MM/YYYY
-  const hmdmy = val.match(/(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?[,\s;]+(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?!\d)/);
-  if (hmdmy) {
-    const [, hh, mi, ss = '00', dd, mm, rawY] = hmdmy;
-    const yyyy = rawY.length === 2 ? `20${rawY}` : rawY;
-    if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
-      return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
-    }
-  }
-
-  // 4. Compact ACB DDMMYY-HH:mm:ss
-  const acbCompact = val.match(/\b(\d{2})(\d{2})(\d{2})-(\d{2}):(\d{2}):(\d{2})\b/);
-  if (acbCompact) {
-    const [, dd, mm, yy, hh, mi, ss] = acbCompact;
-    if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
-      return `20${yy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
-    }
-  }
-
-  return null;
+  return parseTransactionTime(raw, 'rule');
 }
 
 function normalizeCurrency(raw: string | null | undefined, defaultCurrency: string): string {
@@ -1216,7 +1181,7 @@ export function runUniversalParserEngine(params: {
     }
 
     const amtParsed = parseFlexibleAmount(mapped.amount);
-    const balParsed = parseFlexibleAmount(mapped.balance);
+    const balance = parseFlexibleAmount(mapped.balance).amount ?? (isExplicitZeroBalance(mapped.balance) ? 0 : null);
     const occurredIso = parseFlexibleDateTime(mapped.occurredAt) || parseFlexibleDateTime(envelope.normalizedText) || envelope.occurredAtHint;
     const desc = mapped.description?.trim() || null;
 
@@ -1227,7 +1192,7 @@ export function runUniversalParserEngine(params: {
       transactionId: mapped.transactionId?.trim() || null,
       account: mapped.account?.trim() || null,
       description: desc,
-      balance: balParsed.amount,
+      balance,
       occurredAt: occurredIso,
       source: envelope.source,
       rawMessage: envelope.rawMessage,

@@ -58,7 +58,7 @@ export type {
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const TOC_ITEMS = [
-  { id: 'architecture', label: '1. Kiến trúc 0đ Cloudflare Free', icon: 'zap' },
+  { id: 'architecture', label: '1. Bắt đầu với API v1', icon: 'zap' },
   { id: 'auth-scopes', label: '2. Xác thực, Scopes & CORS', icon: 'shield' },
   { id: 'types-schema', label: '3. Từ điển Type & Schema', icon: 'layers' },
   { id: 'endpoints', label: '4. Chi tiết Endpoint API', icon: 'server' },
@@ -69,7 +69,7 @@ const TOC_ITEMS = [
 const SCOPES_SPEC = [
   {
     scope: 'events:stream',
-    endpoints: 'WS /api/v1/stream (hoặc transactions:read), GET /api/v1/events (hoặc transactions:read / links:read)',
+    endpoints: 'WS /api/v1/stream, GET /api/v1/events',
     desc: 'Nhận luồng sự kiện realtime qua WebSocket Hibernation và đồng bộ bù missed events theo since_id.',
   },
   {
@@ -79,7 +79,7 @@ const SCOPES_SPEC = [
   },
   {
     scope: 'links:read',
-    endpoints: 'GET /api/v1/payment-links*, GET /api/v1/bank-accounts, GET /api/v1/events',
+    endpoints: 'GET /api/v1/payment-links*, GET /api/v1/bank-accounts, GET /api/v1/events, WS /api/v1/stream',
     desc: 'Xem danh sách, trạng thái thanh toán (pending, underpaid, paid, overpaid, expired, cancelled) của link thu tiền và danh sách ngân hàng.',
   },
   {
@@ -408,12 +408,12 @@ const ENDPOINTS_DATA: EndpointDoc[] = [
     group: 'v1',
     method: 'WS',
     path: '/api/v1/stream?since_id=0',
-    scope: 'events:stream | transactions:read',
+    scope: 'events:stream | transactions:read | links:read',
     summary: 'Kết nối WebSocket Hibernation nhận sự kiện tiền về và cập nhật Payment Link theo thời gian thực.',
     notes: [
-      'Chấp nhận API Key có scope events:stream hoặc transactions:read.',
+      'events:stream nhận cả hai loại sự kiện; transactions:read chỉ nhận giao dịch, links:read chỉ nhận thay đổi link thu tiền khi dùng riêng.',
       'Giới hạn kết nối: tối đa 5 socket/API Key (mở socket thứ 6 sẽ đóng socket cũ nhất với code 1000 theo FIFO), tối đa 100 socket apikey toàn cục (vượt ngưỡng trả HTTP 429 TOO_MANY_CONNECTIONS khi upgrade), và tối đa 20 WS upgrades/60s (429 RATE_LIMITED).',
-      'Kích thước frame gửi lên tối đa 256 bytes (gửi text "ping" mỗi 25s nếu muốn keepalive chủ động; C++ edge trả "pong" không tốn GB-s).',
+      'Kích thước frame gửi lên tối đa 256 bytes (gửi text "ping" mỗi 25s nếu muốn keepalive chủ động; máy chủ trả "pong").',
       'Close codes: 1000 (Normal / FIFO vượt 5 socket), 1008 (Key bị thu hồi, tắt hoặc cập nhật quyền/bộ lọc khi đang kết nối), 1009 (Frame > 256B), 1011 (Lỗi WebSocket nội bộ).',
       'Trình duyệt bắt buộc truyền subprotocol ["pay-v1", "ppk_..."] (server echo header Sec-WebSocket-Protocol: pay-v1). Server/CLI dùng Authorization: Bearer ppk_... hoặc X-Api-Key.',
     ],
@@ -973,7 +973,7 @@ function buildCodeExamples(origin: string): Record<CodeLang, { label: string; fi
     node: {
       label: 'Node.js / TypeScript',
       filename: 'pay-stream.ts',
-      code: `// Node.js 22+ (hoặc cài \`ws\`): tự reconnect + bù since_id
+      code: `// Node.js 22+ (cài \`ws\`): tự reconnect + bù since_id
 import WebSocket from 'ws';
 
 const BASE_WS = '${wsOrigin}';
@@ -1207,7 +1207,7 @@ function connectPayStream(apiKey, onEvent) {
     curl: {
       label: 'cURL (ETag 304 + Create Link)',
       filename: 'api-examples.sh',
-      code: `# 1. Kiểm tra ETag để đạt 304 Not Modified (0 D1 reads khi dữ liệu chưa đổi)
+      code: `# 1. Kiểm tra ETag để đạt 304 Not Modified (giảm dữ liệu tải lại)
 ETAG=$(curl -sI -H "Authorization: Bearer ppk_your_key" \\
   "${origin}/api/v1/transactions?limit=10" | grep -i '^etag:' | awk '{print $2}' | tr -d '\\r')
 
@@ -1254,8 +1254,8 @@ function buildAiMarkdownSpec(origin: string): string {
 - **OpenAPI 3.1 Spec:** \`${origin}/api/v1/openapi.json\`
 - **Version:** \`v${APP_VERSION}\`
 
-## 1. Zero-Cost Architecture (Cloudflare Free)
-- **WebSocket Hibernation:** \`wss://<host>/api/v1/stream\` uses Durable Object Hibernation. Idle sockets consume \`0 GB-s\` and \`0\` D1 reads; \`ping\`/\`pong\` frames are handled at the C++ edge layer without waking the JS isolate.
+## 1. Realtime architecture
+- **WebSocket Hibernation:** No duration charge while a Durable Object is idle and eligible for hibernation. Requests, storage, active processing and plan limits still apply.
 - **Missed Event Replay:** \`?since_id=<event_id>\` replays up to \`<= 100\` recent events directly from Durable Object SQLite. If \`connected.missed_events === true\`, backfill via \`GET /api/v1/transactions\`.
 - **Conditional Caching:** \`/api/v1/openapi.json\`, \`/api/v1/events\`, \`/api/v1/transactions\`, and \`/api/v1/payment-links/:slug_or_order\` emit \`ETag\`; passing \`If-None-Match\` returns \`304 Not Modified\`.
 - **Zero-Write Payment Links:** \`GET /api/v1/payment-links\` and \`GET /api/v1/payment-links/:slug_or_order\` compute \`expired\` status in memory without writing to D1.
@@ -1266,9 +1266,9 @@ function buildAiMarkdownSpec(origin: string): string {
 - **Browser WebSocket Auth:** \`new WebSocket(url, ['pay-v1', 'ppk_...'])\` (subprotocol; server echoes \`Sec-WebSocket-Protocol: pay-v1\`).
 - **Security:** \`?api_key=\` in the query string is **rejected** (\`401 QUERY_KEY_FORBIDDEN\`).
 - **Scopes:**
-  - \`events:stream\`: \`WS /api/v1/stream\` (also accepts \`transactions:read\`), \`GET /api/v1/events\` (also accepts \`transactions:read\` / \`links:read\`)
+    - events:stream: stream both event types over WebSocket or GET /api/v1/events. Each read scope also grants access to events of its own type.
   - \`transactions:read\`: \`GET /api/v1/transactions*\`, \`GET /api/v1/bank-accounts\` (also accepts \`links:read\`), \`WS /api/v1/stream\`, \`GET /api/v1/events\`, \`GET /userapi/*\`
-  - \`links:read\`: \`GET /api/v1/payment-links*\`, \`GET /api/v1/bank-accounts\`, \`GET /api/v1/events\`
+    - links:read: GET /api/v1/payment-links*, GET /api/v1/bank-accounts, GET /api/v1/events, WS /api/v1/stream
   - \`links:write\`: \`POST /api/v1/payment-links\`, \`POST /api/v1/payment-links/:slug_or_order/cancel\`
 - **Per-Key Filters & Privacy:** \`allowed_banks\`, \`order_prefixes\`, \`allowed_origins\` (CORS whitelist), \`allow_sensitive\` (\`false\` hides \`debit\` transactions and sets \`balance_after: null\`).
 - **Error Contract:** \`{ error: string, code: string, status: number, retry_after?: number }\` for HTTP \`400\`, \`401\`, \`403\`, \`404\`, \`409\`, \`426\`, \`429\` (with \`Retry-After\`).
@@ -1477,14 +1477,15 @@ export function ApiDocsView() {
   const [showKey, setShowKey] = useState(false);
 
   // REST Tester state
-  const [presetId, setPresetId] = useState<string>('events');
+  const [presetId, setPresetId] = useState<string>('openapi');
   const [pathParamVal, setPathParamVal] = useState<string>('1');
-  const [queryText, setQueryText] = useState<string>('since_id=0&limit=20');
+  const [queryText, setQueryText] = useState<string>('');
   const [bodyText, setBodyText] = useState<string>('');
   const [authHeaderMode, setAuthHeaderMode] = useState<'bearer' | 'x-api-key'>('bearer');
   const [lastEtag, setLastEtag] = useState<string>('');
   const [useIfNoneMatch, setUseIfNoneMatch] = useState<boolean>(false);
   const [restLoading, setRestLoading] = useState<boolean>(false);
+  const restGeneration = useRef(0);
   const [restResult, setRestResult] = useState<RestResultState | null>(null);
 
   // Live WebSocket Console state
@@ -1616,10 +1617,11 @@ export function ApiDocsView() {
     }
 
     setRestLoading(true);
+    const generation = restGeneration.current;
     const started = performance.now();
     try {
       const headers: Record<string, string> = {};
-      const cleanKey = apiKey.trim();
+      const cleanKey = activePreset.id === 'openapi' ? '' : apiKey.trim();
       if (cleanKey) {
         if (authHeaderMode === 'bearer') {
           headers['Authorization'] = `Bearer ${cleanKey}`;
@@ -1646,14 +1648,11 @@ export function ApiDocsView() {
         headerEntries.push([key, value]);
       });
 
-      const respEtag = res.headers.get('etag');
-      if (respEtag) {
-        setLastEtag(respEtag);
-      }
+      if (generation !== restGeneration.current) return;
 
       let formattedBody = '';
       if (res.status === 304) {
-        formattedBody = '// 304 Not Modified — Server xác nhận dữ liệu chưa thay đổi (0 D1 reads, body trống)';
+        formattedBody = '// 304 Not Modified — Server xác nhận dữ liệu chưa thay đổi (body trống)';
       } else {
         const raw = await res.text();
         try {
@@ -1663,6 +1662,9 @@ export function ApiDocsView() {
         }
       }
 
+      if (generation !== restGeneration.current) return;
+      const respEtag = res.headers.get('etag');
+      if (respEtag) setLastEtag(respEtag);
       setRestResult({
         status: res.status,
         statusText: res.statusText,
@@ -1672,6 +1674,7 @@ export function ApiDocsView() {
         bodyText: formattedBody,
       });
     } catch (err) {
+      if (generation !== restGeneration.current) return;
       const latencyMs = Math.round(performance.now() - started);
       setRestResult({
         status: 0,
@@ -1710,6 +1713,21 @@ export function ApiDocsView() {
     setWsStatus('disconnected');
   }, []);
 
+  const clearPlaygroundKey = () => {
+    // Ignore late replies, but keep Send disabled until the request finishes:
+    // clearing the key cannot undo a POST that already reached the server.
+    restGeneration.current++;
+    handleDisconnectWs();
+    setApiKey('');
+    setShowKey(false);
+    setRestResult(null);
+    setLastEtag('');
+    setUseIfNoneMatch(false);
+    setWsLogs([]);
+    setWsCloseMeta('');
+    setWsSinceId('0');
+  };
+
   const handleConnectWs = () => {
     const cleanKey = apiKey.trim();
     if (!cleanKey) {
@@ -1742,7 +1760,7 @@ export function ApiDocsView() {
         if (wsRef.current !== ws) return;
         const raw = typeof event.data === 'string' ? event.data : String(event.data);
         if (raw === 'pong') {
-          appendWsLog('in', 'pong', 'pong (C++ Edge Hibernation)');
+          appendWsLog('in', 'pong', 'pong');
           return;
         }
         try {
@@ -1762,7 +1780,7 @@ export function ApiDocsView() {
 
       ws.onerror = () => {
         if (wsRef.current !== ws) return;
-        appendWsLog('sys', 'ERROR', 'Lỗi kết nối WebSocket (kiểm tra API Key, scope events:stream hoặc allowed_origins).');
+        appendWsLog('sys', 'ERROR', 'Lỗi kết nối WebSocket (kiểm tra API Key, quyền đọc sự kiện hoặc allowed_origins).');
       };
 
       ws.onclose = (ev) => {
@@ -1835,7 +1853,7 @@ export function ApiDocsView() {
                 <span className="badge badge-brand mono">v{APP_VERSION}</span>
               </div>
               <div className="docs-subtitle">
-                WebSocket Hibernation 0đ · ETag 304 · OpenAPI 3.1 · Tương thích SePay
+                REST API v1 · WebSocket Hibernation · OpenAPI 3.1
               </div>
             </div>
           </div>
@@ -1900,14 +1918,17 @@ export function ApiDocsView() {
           <section id="architecture" className="docs-section panel">
             <div className="panel-header">
               <div>
-                <h2>1. Kiến trúc 0đ trên Cloudflare Free</h2>
+                <h2>1. Bắt đầu với API v1</h2>
                 <p className="panel-sub">
-                  Thiết kế tối ưu chi phí cho gói Cloudflare Workers Free: không tốn tài nguyên khi nhàn rỗi và tránh đọc D1 dư thừa.
+                  Bắt đầu bằng GET /api/v1/openapi.json. Kết quả 200 trả về danh sách đường dẫn và định dạng dữ liệu, không cần khóa hay tài khoản.
                 </p>
               </div>
-              <span className="badge badge-success">
-                <Zap size={12} aria-hidden="true" /> 0 GB-s Idle · 0 D1 Reads
-              </span>
+              <button type="button" className="btn btn-primary" onClick={() => {
+                handleSelectPreset('openapi');
+                scrollToSection('playground');
+              }}>
+                <Play size={14} aria-hidden="true" /> Thử GET không cần khóa
+              </button>
             </div>
             <div className="panel-body docs-stack">
               <div className="docs-arch-grid">
@@ -1917,10 +1938,10 @@ export function ApiDocsView() {
                     <strong>WebSocket Hibernation (wss://.../api/v1/stream)</strong>
                   </div>
                   <p className="docs-p">
-                    Sử dụng <strong>Durable Object WebSocket Hibernation API</strong>. Khi không có giao dịch mới, Durable Object ngủ đông hoàn toàn: tiêu tốn <code className="docs-inline-code">0 GB-s</code> thời gian thực thi và <code className="docs-inline-code">0</code> lượt đọc D1.
+                    Cloudflare không tính phí thời lượng khi Durable Object nhàn rỗi và đủ điều kiện ngủ đông. Xử lý sự kiện, yêu cầu API, lưu trữ và D1 vẫn chịu <a href="https://developers.cloudflare.com/durable-objects/platform/pricing/" target="_blank" rel="noopener noreferrer">hạn mức và biểu phí của gói</a>.
                   </p>
                   <p className="docs-p" style={{ marginBottom: 0 }}>
-                    Các gói giữ kết nối <code className="docs-inline-code">ping</code> → <code className="docs-inline-code">pong</code> được tầng runtime C++ của Cloudflare phản hồi tự động mà không đánh thức JavaScript isolate.
+                    Các gói giữ kết nối <code className="docs-inline-code">ping</code> → <code className="docs-inline-code">pong</code> được cấu hình phản hồi tự động khi môi trường hỗ trợ.
                   </p>
                 </div>
 
@@ -1930,10 +1951,10 @@ export function ApiDocsView() {
                     <strong>Phát bù thông minh qua ?since_id=&lt;event_id&gt;</strong>
                   </div>
                   <p className="docs-p">
-                    Durable Object lưu sẵn tối đa <code className="docs-inline-code">&lt;= 100</code> sự kiện gần nhất ngay trong <strong>DO SQLite nội bộ</strong>. Khi client mất mạng và kết nối lại với <code className="docs-inline-code">?since_id=42</code>, server phát bù tức thì các event bị lỡ (<code className="docs-inline-code">replayed_count</code>) mà không chạm tới D1.
+                    Durable Object lưu sẵn tối đa <code className="docs-inline-code">&lt;= 100</code> sự kiện gần nhất ngay trong <strong>DO SQLite nội bộ</strong>. Khi client mất mạng và kết nối lại với <code className="docs-inline-code">?since_id=42</code>, server phát bù tức thì các event bị lỡ (<code className="docs-inline-code">replayed_count</code>) từ bộ đệm này.
                   </p>
                   <p className="docs-p" style={{ marginBottom: 0 }}>
-                    Nếu rớt mạng quá lâu vượt cửa sổ 100 event, trường <code className="docs-inline-code">missed_events === true</code> trong frame <code className="docs-inline-code">connected</code> sẽ báo hiệu cho client gọi <code className="docs-inline-code">GET /api/v1/transactions</code> để đồng bộ bù.
+                    Nếu <code className="docs-inline-code">missed_events === true</code>, đối chiếu qua REST với <code className="docs-inline-code">transactions:read</code> hoặc <code className="docs-inline-code">links:read</code> tương ứng. Quyền xem sự kiện không thay thế quyền đọc lịch sử.
                   </p>
                 </div>
 
@@ -1946,7 +1967,7 @@ export function ApiDocsView() {
                     Các endpoint <code className="docs-inline-code">/api/v1/openapi.json</code>, <code className="docs-inline-code">/api/v1/events</code>, <code className="docs-inline-code">/api/v1/transactions</code> và <code className="docs-inline-code">/api/v1/payment-links/:slug_or_order</code> trả về header <code className="docs-inline-code">ETag</code>.
                   </p>
                   <p className="docs-p" style={{ marginBottom: 0 }}>
-                    Khi client gửi kèm <code className="docs-inline-code">If-None-Match</code> khớp phiên bản mới nhất, Edge trả về <code className="docs-inline-code">304 Not Modified</code> với body rỗng — đạt <strong>0 D1 writes / 0 D1 reads</strong> cho các vòng poll kiểm tra trạng thái.
+                    Khi client gửi kèm <code className="docs-inline-code">If-None-Match</code> khớp phiên bản mới nhất, máy chủ trả về <code className="docs-inline-code">304 Not Modified</code> với nội dung rỗng để giảm băng thông. Việc kiểm tra vẫn có thể đọc D1.
                   </p>
                 </div>
               </div>
@@ -2287,9 +2308,9 @@ export function ApiDocsView() {
           <section id="playground" className="docs-section panel">
             <div className="panel-header">
               <div>
-                <h2>6. Interactive Playground &amp; Live WebSocket Console</h2>
+                <h2>6. Thử REST API và WebSocket</h2>
                 <p className="panel-sub">
-                  Thử nghiệm trực tiếp với máy chủ <span className="mono">{origin}</span>. API Key chỉ lưu tạm trong RAM phiên hiện tại.
+                  Bấm Gửi Request để thử GET công khai trên <span className="mono">{origin}</span>. Chỉ nhập khóa thử nghiệm khi cần quyền riêng. Lệnh POST tạo hoặc hủy đơn thật trên máy chủ đang kết nối.
                 </p>
               </div>
               <span className="badge badge-success">
@@ -2313,7 +2334,7 @@ export function ApiDocsView() {
                       style={{ paddingLeft: 34, paddingRight: 42, overflow: 'hidden', textOverflow: 'ellipsis' }}
                       placeholder="Dán ppk_... để test REST & WebSocket"
                       value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
+                      onChange={(e) => e.target.value ? setApiKey(e.target.value) : clearPlaygroundKey()}
                       autoComplete="off"
                       spellCheck={false}
                     />
@@ -2328,7 +2349,7 @@ export function ApiDocsView() {
                     </button>
                   </div>
                   <span className="field-hint">
-                    Không ghi ra localStorage hay console. Tải lại trang hoặc bấm Xoá để giải phóng ngay.
+                    Xoá Key sẽ ngắt WebSocket và xoá kết quả dùng thử. Thao tác này không huỷ yêu cầu đã gửi.
                   </span>
                 </div>
 
@@ -2338,8 +2359,8 @@ export function ApiDocsView() {
                     className="btn btn-sm"
                     disabled={!apiKey}
                     onClick={() => {
-                      setApiKey('');
-                      notify('Đã xoá API Key khỏi bộ nhớ tạm.', 'info');
+                      clearPlaygroundKey();
+                      notify('Đã xoá API Key và kết quả dùng thử.', 'info');
                     }}
                   >
                     <Trash2 size={14} aria-hidden="true" />

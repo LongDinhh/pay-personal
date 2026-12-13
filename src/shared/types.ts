@@ -1,5 +1,5 @@
 export type TransactionDirection = 'credit' | 'debit';
-export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
+export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom' | 'lark' | 'ladipage';
 export type WebhookAuthType = 'hmac' | 'api_key' | 'bearer' | 'none';
 export type InboundChannel = 'email' | 'webhook';
 

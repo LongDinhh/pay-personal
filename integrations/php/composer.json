@@ -1,0 +1,19 @@
+{
+  "name": "pay-personal/webhook-inbox",
+  "description": "Receive authenticated Pay Personal Standard JSON transactions in PHP or Laravel",
+  "type": "library",
+  "require": {
+    "php": "^8.2",
+    "ext-pdo": "*",
+    "ext-hash": "*"
+  },
+  "suggest": {
+    "ext-pdo_mysql": "MySQL 8 inbox",
+    "ext-pdo_sqlite": "Local integration tests",
+    "illuminate/http": "Use the Laravel controller with an existing application"
+  },
+  "autoload": {
+    "psr-4": { "PayPersonal\\Webhook\\": "src/" }
+  },
+  "scripts": { "test": "php tests/inbox.php" }
+}

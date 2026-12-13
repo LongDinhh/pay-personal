@@ -656,17 +656,20 @@ export class RealtimeHub extends DurableObject<Env> {
       }
     }
 
+    // Only the balance tier affects the wire format. Never share bytes across events or tiers.
+    const apiPayloads: { withBalance?: string; withoutBalance?: string } = {};
     for (const entry of this.getOpenApiSockets()) {
       if (!hasOpenApiScope(entry.key.scopes, ['events:stream', 'transactions:read'])) continue;
       if (!isTxVisibleToKey(tx, entry.key)) continue;
-      const envelope: OpenApiEventEnvelope = {
+      const tier = entry.key.allow_sensitive ? 'withBalance' : 'withoutBalance';
+      apiPayloads[tier] ??= JSON.stringify({
         event_id: openApiEventId,
         type: 'transaction.created',
         test: false,
         timestamp: nowIso,
         data: toOpenApiTransaction(tx, entry.key.allow_sensitive),
-      };
-      delivered += this.sendToSockets([entry.ws], JSON.stringify(envelope));
+      } satisfies OpenApiEventEnvelope);
+      delivered += this.sendToSockets([entry.ws], apiPayloads[tier]);
     }
 
     return delivered;
@@ -733,17 +736,18 @@ export class RealtimeHub extends DurableObject<Env> {
     let delivered = this.sendToSockets(checkoutSockets, payloadStr);
     delivered += this.sendToSockets(adminSockets, payloadStr);
 
+    let apiPayload: string | undefined;
     for (const entry of this.getOpenApiSockets()) {
       if (!hasOpenApiScope(entry.key.scopes, ['events:stream', 'links:read'])) continue;
       if (!isLinkVisibleToKey(link, entry.key)) continue;
-      const envelope: OpenApiEventEnvelope = {
+      apiPayload ??= JSON.stringify({
         event_id: openApiEventId,
         type: 'payment_link.updated',
         test: false,
         timestamp: nowIso,
         data: toOpenApiPaymentLinkSnapshot(link, nowIso),
-      };
-      delivered += this.sendToSockets([entry.ws], JSON.stringify(envelope));
+      } satisfies OpenApiEventEnvelope);
+      delivered += this.sendToSockets([entry.ws], apiPayload);
     }
 
     return delivered;

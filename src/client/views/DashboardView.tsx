@@ -15,7 +15,7 @@ import {
   HelpCircle,
   X,
 } from 'lucide-react';
-import type { AppSettings, BankAccountRecord, DashboardSummary, TransactionRecord } from '../../shared/types';
+import type { BankAccountRecord, DashboardSummary, TransactionRecord } from '../../shared/types';
 import { findBank } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
@@ -168,7 +168,8 @@ export function DashboardView({
 }: DashboardViewProps) {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [telegramReady, setTelegramReady] = useState<boolean | null>(null);
+  const loadVersion = React.useRef(0);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [hideGuide, setHideGuide] = useState<boolean>(() => {
@@ -186,25 +187,27 @@ export function DashboardView({
   const { notify } = useToast();
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     try {
-      const [dashRes, accRes, setRes] = await Promise.all([
+      const [dashRes, accRes] = await Promise.all([
         api.dashboard(),
         api.listBankAccounts().catch(() => ({ data: [] as BankAccountRecord[] })),
-        showGuide ? api.getSettings().catch(() => ({ data: null as unknown as AppSettings })) : { data: null },
       ]);
+      if (version !== loadVersion.current) return;
       setData(dashRes.data);
       setAccounts(Array.isArray(accRes?.data) ? accRes.data : []);
-      if (setRes?.data) setSettings(setRes.data);
     } catch (err) {
+      if (version !== loadVersion.current) return;
       notify(err instanceof Error ? err.message : 'Lỗi tải dữ liệu tổng quan', 'error');
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, [notify, showGuide]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load, refreshTrigger]);
 
   const toggleGuideVisibility = (hide: boolean) => {
@@ -279,9 +282,25 @@ export function DashboardView({
 
   const step1Done = (data?.total_count ?? 0) > 0;
   const step2Done = accounts.length > 0;
-  const step3Done = activeHooks > 0 || Boolean(settings?.telegram_enabled && settings?.telegram_bot_token);
+  const isGuideVisible = showGuide && !!data && !loading && (accounts.length === 0 ? !hideGuide : showGuideWhenConfigured);
+  const checkTelegram = isGuideVisible && activeHooks === 0;
+  // Only the open checklist needs this bit. Do not hold the dashboard up for
+  // settings or keep the full response in state once the request completes.
+  useEffect(() => {
+    setTelegramReady(null);
+    if (!checkTelegram) return;
+    let active = true;
+    void api.getSettings().then(({ data: settings }) => {
+      if (active) setTelegramReady(Boolean(settings?.telegram_enabled && settings?.telegram_bot_token));
+    }).catch(() => {
+      if (active) setTelegramReady(false);
+    });
+    return () => { active = false; };
+  }, [checkTelegram, data]);
+
+  const checkingTelegram = checkTelegram && telegramReady === null;
+  const step3Done = activeHooks > 0 || telegramReady === true;
   const completedSteps = [step1Done, step2Done, step3Done].filter(Boolean).length;
-  const isGuideVisible = !loading && (accounts.length === 0 ? !hideGuide : showGuideWhenConfigured);
 
   if (!data) {
     return <section className="panel panel-body">
@@ -300,7 +319,7 @@ export function DashboardView({
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h2>Bắt đầu nhanh trong 3 bước</h2>
               <span className={completedSteps === 3 ? 'badge badge-success' : 'badge badge-brand'}>
-                Hoàn tất {completedSteps}/3
+                {checkingTelegram ? 'Đang kiểm tra…' : 'Hoàn tất ' + completedSteps + '/3'}
               </span>
             </div>
             <button

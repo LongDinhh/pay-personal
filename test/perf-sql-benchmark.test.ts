@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildFtsMatchQuery,
   buildTransactionWhere,
@@ -203,22 +203,6 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
       'USING COVERING INDEX idx_transactions_date_cover',
     );
 
-    const explainLastTx = await db
-      .prepare('EXPLAIN QUERY PLAN SELECT bank_code, account_number, MAX(transaction_date) AS last_tx_at FROM transactions GROUP BY bank_code, account_number')
-      .all<{ detail: string }>();
-    expect(explainLastTx.results.map((r) => r.detail).join(' | ')).toContain(
-      'USING COVERING INDEX idx_transactions_acc_date',
-    );
-
-    const explainRankedBal = await db
-      .prepare(
-        `EXPLAIN QUERY PLAN WITH ranked_bal AS (SELECT bank_code, account_number, bank_name, balance_after, transaction_date, ROW_NUMBER() OVER (PARTITION BY bank_code, account_number ORDER BY transaction_date DESC, id DESC) AS rn FROM transactions WHERE balance_after IS NOT NULL) SELECT bank_code, account_number, bank_name, balance_after, transaction_date FROM ranked_bal WHERE rn = 1`,
-      )
-      .all<{ detail: string }>();
-    const rankedPlan = explainRankedBal.results.map((r) => r.detail).join(' | ');
-    expect(rankedPlan).toContain('USING INDEX idx_transactions_acc_bal_date');
-    expect(rankedPlan).not.toContain('TEMP B-TREE');
-
     // 3. Vietnamese diacritic-insensitive FTS5 search + no raw_data in listTransactions
     const ftsRes = await listTransactions(db, { search: 'nguyen van an', page: 1, limit: 20 });
     expect(ftsRes.total).toBe(1);
@@ -227,7 +211,17 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     expect(ftsRes.data[0].raw_data).toBeNull();
 
     // 4. Dashboard accuracy even for account whose last balance_after is 24,900 rows back (VPB 77776666)
+    const prepare = vi.spyOn(db, 'prepare');
     const dash = await getDashboardSummary(db);
+    const accountSql = prepare.mock.calls.find(([sql]) => sql.includes('AS last_tx_at'))?.[0];
+    prepare.mockRestore();
+    expect(accountSql).toBeDefined();
+    const plan = await db.prepare(`EXPLAIN QUERY PLAN ${accountSql}`).all<{ detail: string }>();
+    const accountPlan = plan.results.map((r) => r.detail).join(' | ');
+    expect(accountPlan).toContain('USING COVERING INDEX idx_transactions_acc_date');
+    expect(accountPlan).toMatch(/SEARCH transactions USING (?:COVERING )?INDEX idx_transactions_acc_bal_date/);
+    expect(accountPlan).not.toContain('TEMP B-TREE');
+
     expect(dash.total_count).toBe(25_000);
     const vpbSummary = dash.account_summaries.find((a) => a.bank_code === 'VPB' && a.account_number === '77776666');
     expect(vpbSummary).toBeDefined();
@@ -363,6 +357,38 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     expect(afterDeleteStats?.wh_success_count).toBe(s.wh_success_count);
     expect(afterDeleteStats?.wh_failed_count).toBe(s.wh_failed_count);
     expect((await listTransactions(db, { search: 'le hoang nam' })).total).toBe(0);
+  });
+
+  it('keeps latest activity independent from the last known balance across aliases, ties and nulls', async () => {
+    const db = createMemoryD1();
+    await ensureSchema(db);
+    const today = new Date().toISOString();
+    const older = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const oldest = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO bank_accounts (bank_code, bank_bin, bank_name, account_number, account_holder)
+        VALUES ('VCB', '970436', 'Vietcombank', '00110010', 'SHOP')`),
+      db.prepare(`INSERT INTO transactions
+        (amount, bank_code, bank_name, account_number, transaction_date, balance_after, exclude_from_report)
+        VALUES
+          (100, 'VCB', 'Vietcombank', '00110010', ?, 1234, 0),
+          (100, 'VCB', 'Vietcombank', '00110010', ?, 0, 0),
+          (100, 'VCB', 'Vietcombank', '***0010', ?, 5678, 0),
+          (100, 'VCB', 'Vietcombank', '***0010', ?, NULL, 1),
+          (100, 'VCB', 'Vietcombank', '00220020', ?, NULL, 0),
+          (100, 'MB', 'MB Bank', NULL, ?, 4321, 0),
+          (100, 'MB', 'MB Bank', NULL, ?, NULL, 0)`)
+        .bind(older, older, oldest, today, older, oldest, older),
+    ]);
+
+    const dash = await getDashboardSummary(db);
+    expect(dash.today_count).toBe(0);
+    expect(dash.account_summaries).toHaveLength(3);
+    expect(dash.account_summaries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ account_number: '00110010', last_tx_at: today, latest_balance: 0 }),
+      expect.objectContaining({ account_number: '00220020', last_tx_at: older, latest_balance: null }),
+      expect.objectContaining({ bank_code: 'MB', last_tx_at: older, latest_balance: 4321 }),
+    ]));
   });
 
   it('safely builds FTS5 queries, escapes LIKE wildcards, and falls back gracefully without FTS5', async () => {

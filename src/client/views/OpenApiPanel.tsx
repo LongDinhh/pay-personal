@@ -323,12 +323,12 @@ function connectPaymentStream() {
 connectPaymentStream();`;
 
     case 'curl':
-      return `# 1. Lấy danh sách giao dịch (kèm ETag để nhận 304 Not Modified miễn phí băng thông)
+      return `# 1. Lấy danh sách giao dịch (kèm ETag để nhận 304 Not Modified khi dữ liệu không đổi)
 curl -i "${httpBase}/api/v1/transactions?limit=20" \\
   -H "Authorization: Bearer ${apiKey}"
 # Lần sau gửi kèm ETag nhận được: -H 'If-None-Match: "<etag>"'
 
-# 2. Bù các sự kiện realtime đã bỏ lỡ từ event_id (đọc từ DO SQLite, không tốn D1)
+# 2. Bù các sự kiện realtime đã bỏ lỡ từ event_id (đọc từ bộ đệm của Durable Object)
 curl "${httpBase}/api/v1/events?since_id=0&limit=50" \\
   -H "X-Api-Key: ${apiKey}"
 
@@ -402,7 +402,7 @@ export function OpenApiPanel({ refreshTrigger = 0 }: { refreshTrigger?: number }
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const streamUrl = resolveAbsoluteUrl(origin, meta?.stream_url || '/api/v1/stream', true);
   const openapiUrl = resolveAbsoluteUrl(origin, meta?.openapi_url || '/api/v1/openapi.json', false);
-  const docsUrl = meta?.docs_url || '/docs';
+  const docsUrl = '/docs';
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -594,18 +594,18 @@ export function OpenApiPanel({ refreshTrigger = 0 }: { refreshTrigger?: number }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Zero-Cost Cloudflare Free Architecture Summary Card */}
+      {/* Open API overview */}
       <section className="panel">
         <div className="panel-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <h2>API Mở &amp; WebSocket Realtime (0đ Cloudflare Free)</h2>
-              <span className="badge badge-success">WebSocket Hibernation 0 GB-s</span>
-              <span className="badge badge-info">Auto ping/pong</span>
+              <h2>API Mở &amp; WebSocket Realtime</h2>
+              <span className="badge badge-success">WebSocket Hibernation</span>
+              <span className="badge badge-info">OpenAPI 3.1</span>
             </div>
             <p className="panel-sub">
-              Cho phép Bot Telegram, App mobile, Web bán hàng hoặc POS tự kết nối nhận biến động tiền về trực tiếp qua WebSocket
-              ngủ đông (tốn 0 GB-s &amp; 0 lượt đọc D1 khi rảnh) và REST API v1 chuẩn OpenAPI 3.1.
+              Dùng REST API v1 để tra cứu giao dịch và đơn hàng, hoặc nhận thay đổi qua WebSocket.
+              Bạn có thể thử tải đặc tả công khai mà không cần tạo khóa.
             </p>
           </div>
 

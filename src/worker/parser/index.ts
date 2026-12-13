@@ -1,5 +1,6 @@
 import type { ForwardConfirmationResult, ParsedTransactionResult } from '../../shared/types';
 import { findBank } from '../../shared/banks';
+import { formatVnTransactionTime, isExplicitZeroBalance, parseTransactionTime } from '../../shared/transaction-values';
 
 const BANK_REF_RE =
   /^(?:(?:[0-9]{0,8}[X*]{1,16}[0-9]{3,6}|[X*]{2,16}[-_ ]?[0-9]{2,12})|ft[0-9a-z]{6,}|zp\d{8,}|o5[0-9a-z]{6,}|mbvcb\b.*|ibft\w*|napas\w*|trace\d+|vqrq[0-9a-z]+|\d{4}[0-9a-z]*bftvg[0-9a-z]+)$/i;
@@ -159,41 +160,13 @@ export function parseNumericVnd(raw: string | null | undefined): {
   }
 
   const amount = Number.parseInt(numStr.replace(/[^0-9]/g, ''), 10) || 0;
-  return { amount, direction };
+  return { amount: Number.isSafeInteger(amount) ? amount : 0, direction };
 }
 
-function parseVnDateTimeToIso(val: string | null | undefined): string | null {
-  if (!val) return null;
-  // Format 1: YYYY-MM-DD HH:mm:ss (must run BEFORE 2-digit year DD-MM-YY so "2026-11-01" is never sliced as "26-11-01")
-  const ymd = val.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{2}):(\d{2})(?::(\d{2}))?/);
-  if (ymd) {
-    const [, yyyy, mm, dd, hh, mi, ss = '00'] = ymd;
-    return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
-  }
-  // Format 2: DD/MM/YYYY, HH:mm(:ss) or DD/MM/YY;HH:mm (TPBank, MBBank, Cake)
-  const dmy = val.match(/(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})[,;\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-  if (dmy) {
-    const [, dd, mm, rawYear, hh, mi, ss = '00'] = dmy;
-    const yyyy = rawYear.length === 2 ? `20${rawYear}` : rawYear;
-    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
-  }
-  // Format 3: HH:mm(:ss) DD/MM/YYYY (Agribank notifications: "21:00 26/11/2026")
-  const hmdmy = val.match(/(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?[,\s;]+(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?!\d)/);
-  if (hmdmy) {
-    const [, hh, mi, ss = '00', dd, mm, rawYear] = hmdmy;
-    const yyyy = rawYear.length === 2 ? `20${rawYear}` : rawYear;
-    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
-  }
-  // Date-only card notices use midnight in Vietnam. Ignore dates in transfer notes.
-  const dateOnly = val.split(/(?:\bND|N[oộ]i dung|M[oô] t[aả])\s*:/i, 1)[0].match(/\b([0-9]{1,2})[\/-]([0-9]{1,2})[\/-](20[0-9]{2})\b/);
-  if (dateOnly) {
-    const [, dd, mm, yyyy] = dateOnly;
-    const d = new Date(Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd)));
-    if (d.getUTCMonth() === Number(mm) - 1 && d.getUTCDate() === Number(dd)) {
-      return `${d.toISOString().slice(0, 10)}T00:00:00+07:00`;
-    }
-  }
-  return null;
+function parseVndBalance(raw: string | null): number | null {
+  if (!raw) return null;
+  const { amount } = parseNumericVnd(raw);
+  return amount > 0 || isExplicitZeroBalance(raw) ? amount : null;
 }
 
 const NOTIF_BOUNDARY_RE =
@@ -396,7 +369,7 @@ function parseCakeEmail(
       const m = val.match(/[0-9A-Za-z_-]{4,30}/);
       res.reference_code = m ? m[0] : val.trim();
     } else if (k.includes('ngaygiogiaodich') || k.includes('thoigian') || k.includes('ngaygiaodich')) {
-      res.transaction_date = parseVnDateTimeToIso(val);
+      res.transaction_date = parseTransactionTime(val, 'bank');
     } else if (k.includes('noidunggiao') || k.includes('noidung') || k.includes('loinhan') || k.includes('mota')) {
       res.description = val.trim();
     } else if (k.includes('sodumoi') || k.includes('soduhientai') || k.includes('sodusaugiaodich')) {
@@ -441,13 +414,12 @@ function parseCakeEmail(
   }
   if (!res.transaction_date) {
     const m = cleanText.match(/(?:ngày giờ giao dịch|ngay gio giao dich)[:\t ]*\r?\n?\s*([^\n\r]+)/i);
-    if (m) res.transaction_date = parseVnDateTimeToIso(m[1]);
+    if (m) res.transaction_date = parseTransactionTime(m[1], 'bank');
   }
 
   const parsedAmt = parseNumericVnd(rawAmount);
-  const parsedBal = parseNumericVnd(rawBalance);
   res.amount = parsedAmt.amount;
-  res.balance_after = parsedBal.amount > 0 ? parsedBal.amount : null;
+  res.balance_after = parseVndBalance(rawBalance);
 
   if (parsedAmt.direction) {
     res.transaction_type = parsedAmt.direction;
@@ -509,7 +481,7 @@ function parseAcbEmail(
   // Only the bank's amount field can supply a direction. Never inspect the memo.
   const header = cleanText.split(/\bGD\s*:|(?:n[oộ]i dung giao d[iị]ch|content)\s*:/i, 1)[0];
   const smsHeaderMatch = header.match(
-    /\bTK\s+([0-9xX*]{6,19})(?:\s*\(\s*([A-Za-z]{3})\s*\))?\s*([+-]\s*[0-9][0-9.,]*)\s*(?:VND|vnd|đ|Đ|₫)?(?:\s+(?:luc|lúc)\s+(\d{1,2}:\d{2}(?::\d{2})?[,\s]+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?|[^\r\n.]+))?/i,
+    /\bTK\s+([0-9xX*]{6,19})(?:\s*\(\s*([A-Za-z]{3})\s*\))?\s*([+-]\s*[0-9][0-9.,]*)\s*(?:VND|vnd|đ|Đ|₫)?(?:\s+(?:luc|lúc)\s+(\d{1,2}:\d{2}(?::\d{2})?[,\s]+\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?|[^\r\n]+))?/i,
   );
   if (smsHeaderMatch) {
     if (!res.account_number) res.account_number = smsHeaderMatch[1].trim();
@@ -557,11 +529,11 @@ function parseAcbEmail(
     const [, p1, p2, p3, hh, mm, ss] = timeMatch;
     let day = Number(p1);
     let month = Number(p2);
-    const year = 2000 + Number(p3);
     if (month > 12 && day <= 12) [day, month] = [month, day];
-    res.transaction_date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${hh}:${mm}:${ss}+07:00`;
-  } else {
-    res.transaction_date = parseVnDateTimeToIso(smsHeaderMatch?.[4] || cleanText);
+    res.transaction_date = formatVnTransactionTime(p3, String(month), String(day), hh, mm, ss);
+  }
+  if (!res.transaction_date) {
+    res.transaction_date = parseTransactionTime(smsHeaderMatch?.[4] || cleanText, 'bank');
   }
 
   if (res.description) {
@@ -578,9 +550,8 @@ function parseAcbEmail(
 
   const signedAmount = rawAmount?.match(/[+-]\s*[0-9][0-9.,]*/)?.[0];
   const parsedAmt = parseNumericVnd(signedAmount || rawAmount);
-  const parsedBal = parseNumericVnd(rawBalance);
   res.amount = parsedAmt.amount;
-  res.balance_after = parsedBal.amount > 0 ? parsedBal.amount : null;
+  res.balance_after = parseVndBalance(rawBalance);
   res.transaction_type = parsedAmt.direction || 'credit';
   res.order_id = extractOrderId(res.description, customPrefixes) || extractOrderId(cleanText, customPrefixes);
   res.is_transaction = res.amount > 0;
@@ -616,10 +587,7 @@ function parseTimoEmail(
     : parsedAmt.direction || 'credit';
 
   const balMatch = cleanText.match(/(?:s[oố] d[uư] hi[eệ]n t[aạ]i|s[oố] d[uư] sau giao d[iị]ch)[:\s]*([0-9.,]{1,20}\s*(?:đ|vnd|d)?)/i);
-  if (balMatch) {
-    const pb = parseNumericVnd(balMatch[1]);
-    res.balance_after = pb.amount > 0 ? pb.amount : null;
-  }
+  if (balMatch) res.balance_after = parseVndBalance(balMatch[1]);
 
   const descMatch = cleanText.match(/(?:m[oô] t[aả]|mo ta|n[oộ]i dung giao d[iị]ch|n[oộ]i dung|l[oờ]i nh[aắ]n)[^\n\r:]{0,10}[:\t]([^\n\r]+)/i);
   if (descMatch) {
@@ -634,7 +602,7 @@ function parseTimoEmail(
   );
   if (timeMatch) {
     const [, dd, mm, yyyy, hh = '00', mi = '00', ss = '00'] = timeMatch;
-    res.transaction_date = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+    res.transaction_date = formatVnTransactionTime(yyyy, mm, dd, hh, mi, ss);
   }
 
   res.order_id = extractOrderId(res.description, customPrefixes) || extractOrderId(cleanText, customPrefixes);
@@ -850,7 +818,7 @@ function parseGenericBankContent(
 
   if (!rawBalance) {
     const bm = clean.match(
-      /(?:SD(?:\s+kh[aả]\s+d[uụ]ng|\s+kha\s+dung)?|s[oố]\s*d[uư](?:\s+cu[oố]i|\s+m[oớ]i|\s+hi[eệ]n\s+t[aạ]i|\s+sau\s+giao\s+d[iị]ch|\s+kh[aả]\s+d[uụ]ng)?|so\s*du(?:\s+cuoi|\s+moi|\s+hien\s+tai|\s+kha\s+dung)?)(?:\s+c[uủ]a\s+t[aà]i\s+kho[aả]n\s+[^\n\r:]{1,40}?)?(?:\s+l[aà]\b)?[:\s]*([0-9]{1,3}(?:[.,][0-9]{3})+)\s*(?:VND|vnd|đ|Đ|₫|d)?/i,
+      /(?:SD(?:\s+kh[aả]\s+d[uụ]ng|\s+kha\s+dung)?|s[oố]\s*d[uư](?:\s+cu[oố]i|\s+m[oớ]i|\s+hi[eệ]n\s+t[aạ]i|\s+sau\s+giao\s+d[iị]ch|\s+kh[aả]\s+d[uụ]ng)?|so\s*du(?:\s+cuoi|\s+moi|\s+hien\s+tai|\s+kha\s+dung)?)(?:\s+c[uủ]a\s+t[aà]i\s+kho[aả]n\s+[^\n\r:]{1,40}?)?(?:\s+l[aà]\b)?[:\s]*([0-9]{1,3}(?:[.,][0-9]{3})+|0(?:[.,]0{1,2})?(?!\d|[.,]\d))\s*(?:VND|vnd|đ|Đ|₫|d)?/i,
     );
     if (bm) rawBalance = bm[1];
   }
@@ -925,13 +893,12 @@ function parseGenericBankContent(
   }
 
   if (!res.transaction_date) {
-    res.transaction_date = parseVnDateTimeToIso(clean);
+    res.transaction_date = parseTransactionTime(clean, 'bank');
   }
 
   const parsedAmt = parseNumericVnd(rawAmount);
-  const parsedBal = parseNumericVnd(rawBalance);
   res.amount = parsedAmt.amount;
-  res.balance_after = parsedBal.amount > 0 ? parsedBal.amount : null;
+  res.balance_after = parseVndBalance(rawBalance);
 
   const hasCreditCue =
     (hsbcCharge && /\b(?:refund(?:ed)?|reversed|reversal|credited)\b/.test(foldedNoticeProbe)) ||

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
+  BookOpen,
   Zap,
   Edit3,
   Trash2,
@@ -18,8 +19,16 @@ import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
 import { formatShortDateTime, StatusBadge } from './DashboardView';
-import { OpenApiPanel } from './OpenApiPanel';
 import { WooCommerceGuide } from './WooCommerceGuide';
+
+const OpenApiPanel = React.lazy(() => import('./OpenApiPanel').then(m => ({ default: m.OpenApiPanel })));
+const IntegrationGuides = React.lazy(() => import('./IntegrationGuides').then(m => ({ default: m.IntegrationGuides })));
+
+function guideFromHash() {
+  if (typeof window === 'undefined') return null;
+  const [tab, query] = window.location.hash.replace(/^#\/?/, '').split('?');
+  return tab === 'webhooks' ? new URLSearchParams(query).get('guide') : null;
+}
 
 interface LiveTestOutcome {
   ok: boolean;
@@ -46,36 +55,11 @@ const DISCORD_TEMPLATE = JSON.stringify(
   2,
 );
 
-const LARK_TEMPLATE = JSON.stringify(
-  {
-    msg_type: 'text',
-    content: {
-      text: '💰 [{{bank_name}}] {{transfer_type}} {{amount}} VND | Mã đơn: {{order_id}} | ND: {{description}}',
-    },
-  },
-  null,
-  2,
-);
-
-const GOOGLE_SHEETS_SCRIPT = `function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var data = JSON.parse(e.postData.contents);
-  sheet.appendRow([
-    new Date(),
-    data.id,
-    data.gateway || data.bank_name,
-    data.accountNumber || data.account_number,
-    data.transferType || data.transaction_type,
-    data.transferAmount || data.amount,
-    data.code || data.order_id || '',
-    data.content || data.description || '',
-    data.referenceCode || data.reference_code || ''
-  ]);
-  return ContentService.createTextOutput(JSON.stringify({ success: true }))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
+type Preset = 'sepay' | 'standard' | 'discord' | 'sheets' | 'lark' | 'ladipage';
+const isDirect = (value: string) => value === 'lark' || value === 'ladipage';
 
 function FormatPill({ format, requireAck }: { format: WebhookRule['payload_format']; requireAck?: boolean }) {
+  if (isDirect(format)) return <span className="badge badge-brand">{format === 'lark' ? 'Lark Bot' : 'LadiPage'}</span>;
   if (format === 'sepay') {
     return (
       <>
@@ -104,6 +88,12 @@ function AuthPill({ auth }: { auth: WebhookRule['auth_type'] }) {
 }
 
 export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+  const [guide, setGuide] = useState(guideFromHash);
+  useEffect(() => {
+    const onHash = () => setGuide(guideFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [subTab, setSubTab] = useState<'endpoints' | 'openapi' | 'deliveries'>('endpoints');
   const [rules, setRules] = useState<WebhookRule[]>([]);
   const [deliveries, setDeliveries] = useState<WebhookDeliveryRecord[]>([]);
@@ -116,12 +106,14 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
   const formDialogRef = useRef<HTMLDialogElement>(null);
   const [editing, setEditing] = useState<WebhookRule | null>(null);
   const [saving, setSaving] = useState(false);
-  const [quickPreset, setQuickPreset] = useState<'sepay' | 'standard' | 'discord' | 'sheets' | 'lark'>('sepay');
+  const [quickPreset, setQuickPreset] = useState<Preset>('sepay');
   const [showAdvancedRule, setShowAdvancedRule] = useState(false);
 
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [payloadFormat, setPayloadFormat] = useState<'sepay' | 'standard' | 'custom'>('sepay');
+  const [payloadFormat, setPayloadFormat] = useState<WebhookRule['payload_format']>('sepay');
+  const direct = isDirect(payloadFormat);
+  const [showBalance, setShowBalance] = useState(false);
   const [authType, setAuthType] = useState<'hmac' | 'api_key' | 'bearer' | 'none'>('hmac');
   const [secretKey, setSecretKey] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -172,9 +164,10 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
   }, [deliveryStatusFilter, notify]);
 
   useEffect(() => {
+    if (guide) return;
     if (subTab === 'endpoints') void loadRules();
     else if (subTab === 'deliveries') void loadDeliveries();
-  }, [subTab, loadRules, loadDeliveries, refreshTrigger]);
+  }, [guide, subTab, loadRules, loadDeliveries, refreshTrigger]);
 
   const parsedPrefixesPreview = useMemo(
     () =>
@@ -191,7 +184,18 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
     );
   };
 
-  const applyQuickPreset = (preset: 'sepay' | 'standard' | 'discord' | 'sheets' | 'lark') => {
+  const applyQuickPreset = (preset: Preset) => {
+    if (preset === quickPreset && direct) return;
+    if (isDirect(preset) || direct) {
+      setName(preset === 'sepay' ? 'Web bán hàng WordPress / SePay' : preset === 'standard' ? 'n8n / Backend tự động' : preset === 'discord' ? 'Kênh thông báo Discord / Slack' : '');
+      setUrl('');
+      setSecretKey('');
+      setExtraHeaders('');
+      setShowBalance(false);
+      setRequireSepayAck(false);
+      setOnlyWithCode(preset === 'ladipage');
+      setShowAdvancedRule(isDirect(preset));
+    }
     setQuickPreset(preset);
     if (preset === 'sepay') {
       if (!name) setName('Web bán hàng WordPress / SePay');
@@ -209,12 +213,11 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
       setAuthType('none');
       setFilterType('both');
       setRequireSepayAck(true);
-    } else if (preset === 'lark') {
-      setName('Nhóm thông báo Larksuite');
-      setPayloadFormat('custom');
+    } else if (preset === 'lark' || preset === 'ladipage') {
+      setName(preset === 'lark' ? 'Nhóm thông báo Lark' : 'LadiPage Ecom Store');
+      setPayloadFormat(preset);
       setAuthType('none');
-      setFilterType('both');
-      setCustomTemplate(LARK_TEMPLATE);
+      setFilterType('credit');
     } else {
       if (!name || name === 'Web bán hàng WordPress / SePay' || name === 'n8n / Backend tự động') {
         setName('Kênh thông báo Discord / Slack');
@@ -228,6 +231,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
 
   const openCreate = () => {
     setEditing(null);
+    setShowBalance(false);
     setQuickPreset('sepay');
     setShowAdvancedRule(false);
     setName('');
@@ -262,10 +266,11 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
       ),
     );
     setName(r.name);
-    setUrl(r.url);
+    setUrl(isDirect(r.payload_format) ? '' : r.url);
+    setShowBalance(r.payload_format === 'lark' && r.custom_template === 'summary_balance');
     setPayloadFormat(r.payload_format);
     setAuthType(r.auth_type);
-    setSecretKey(r.secret_key || randomHex(16));
+    setSecretKey(isDirect(r.payload_format) ? '' : r.secret_key || randomHex(16));
     setApiKey(r.api_key || `sp_live_${randomHex(12)}`);
     setFilterType(r.filter_type);
     setFilterBanksInput(r.filter_banks);
@@ -285,10 +290,10 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
     try {
       const payload: Partial<WebhookRule> = {
         name: name.trim(),
-        url: url.trim(),
+        url: payloadFormat === 'ladipage' || (direct && editing && !url.trim()) ? undefined : url.trim(),
         payload_format: payloadFormat,
         auth_type: authType,
-        secret_key: authType === 'hmac' ? secretKey.trim() : null,
+        secret_key: authType !== 'hmac' ? null : direct && editing && !secretKey.trim() ? undefined : secretKey.trim(),
         api_key: authType === 'api_key' || authType === 'bearer' ? apiKey.trim() : null,
         filter_type: filterType,
         filter_banks: filterBanksInput,
@@ -298,7 +303,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
         min_amount: Number(minAmount) || 0,
         require_sepay_ack: requireSepayAck,
         extra_headers: extraHeaders.trim() || null,
-        custom_template: payloadFormat === 'custom' ? customTemplate : null,
+        custom_template: payloadFormat === 'custom' ? customTemplate : payloadFormat === 'lark' && showBalance ? 'summary_balance' : null,
       };
 
       if (editing) {
@@ -306,7 +311,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
         notify('Đã lưu thay đổi địa chỉ đích');
       } else {
         await api.createWebhook(payload);
-        notify('Đã thêm địa chỉ bắn đơn mới');
+        notify(direct ? 'Đã lưu kết nối ở trạng thái tắt. Kiểm tra lại trước khi bật.' : 'Đã thêm địa chỉ bắn đơn mới');
       }
       formDialogRef.current?.close();
       void loadRules();
@@ -385,13 +390,17 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
     }
   };
 
+  if (guide) return <React.Suspense fallback={<p role="status">Đang mở hướng dẫn…</p>}>
+    <IntegrationGuides slug={guide} />
+  </React.Suspense>;
+
   return (
     <div>
       <header className="page-header">
         <div>
           <h1>Báo đơn tự động sang Web &amp; Nhóm chat</h1>
           <p>
-            Tự động báo giao dịch mới sang Website bán hàng (WordPress / WooCommerce), Google Sheets hoặc kênh chat Discord / Lark.
+            Báo giao dịch cho WooCommerce, LadiPage Ecom Store, Google Sheets hoặc nhóm chat Discord / Lark.
           </p>
         </div>
         <div className="header-actions">
@@ -426,6 +435,10 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
               Lịch sử gửi đi
             </button>
           </div>
+          <a className="btn" href="#webhooks?guide=all">
+            <BookOpen size={15} aria-hidden="true" />
+            Hướng dẫn tích hợp
+          </a>
           {subTab !== 'openapi' && (
             <button type="button" className="btn btn-primary" onClick={openCreate}>
               <Plus size={15} aria-hidden="true" />
@@ -437,7 +450,9 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
 
       {subTab === 'endpoints' && <WooCommerceGuide />}
       {subTab === 'openapi' ? (
-        <OpenApiPanel refreshTrigger={refreshTrigger} />
+        <React.Suspense fallback={<p role="status">Đang mở API &amp; Realtime…</p>}>
+          <OpenApiPanel refreshTrigger={refreshTrigger} />
+        </React.Suspense>
       ) : subTab === 'endpoints' ? (
         <section className="panel">
           {loading && !rules.length ? (
@@ -484,12 +499,12 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                       </label>
                     </div>
 
-                    <CopyChip
+                    {isDirect(r.payload_format) ? <span className="mono">{r.url}</span> : <CopyChip
                       value={r.url}
                       displayValue={r.url.replace(/^https?:\/\//, '').slice(0, 36) + (r.url.length > 44 ? '…' : '')}
                       label="URL đích"
                       className="code-chip-neutral"
-                    />
+                    />}
 
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                       <FormatPill format={r.payload_format} requireAck={r.require_sepay_ack} />
@@ -497,9 +512,9 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, width: '100%', justifyContent: 'flex-end' }}>
-                      <button type="button" className="btn btn-sm" onClick={() => openTest(r)}>
+                      <button type="button" className="btn btn-sm" disabled={r.payload_format === 'ladipage' || (r.payload_format === 'lark' && !r.is_active)} onClick={() => openTest(r)}>
                         <Zap size={13} aria-hidden="true" />
-                        <span>Gửi thử</span>
+                        <span>{r.payload_format === 'ladipage' ? 'Không gửi mẫu' : 'Gửi thử'}</span>
                       </button>
                       <button type="button" className="btn btn-sm" onClick={() => openEdit(r)}>
                         <Edit3 size={13} aria-hidden="true" />
@@ -557,12 +572,12 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                           <strong style={{ fontSize: '13.5px' }}>{r.name}</strong>
                         </td>
                         <td style={{ maxWidth: 280 }}>
-                          <CopyChip
+                          {isDirect(r.payload_format) ? <span className="mono">{r.url}</span> : <CopyChip
                             value={r.url}
                             displayValue={r.url.replace(/^https?:\/\//, '').slice(0, 34) + (r.url.length > 42 ? '…' : '')}
                             label="URL đích"
                             className="code-chip-neutral"
-                          />
+                          />}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
@@ -630,11 +645,11 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                             <button
                               type="button"
                               className="btn btn-sm"
-                              onClick={() => openTest(r)}
-                              title="Bắn thử một giao dịch mẫu tới URL này"
+                              disabled={r.payload_format === 'ladipage' || (r.payload_format === 'lark' && !r.is_active)} onClick={() => openTest(r)}
+                              title={r.payload_format === 'ladipage' ? 'Không gửi thử để tránh thay đổi đơn thật' : 'Gửi thử một giao dịch mẫu tới URL này'}
                             >
                               <Zap size={13} aria-hidden="true" />
-                              <span>Gửi thử</span>
+                              <span>{r.payload_format === 'ladipage' ? 'Không gửi mẫu' : 'Gửi thử'}</span>
                             </button>
                             <button
                               type="button"
@@ -689,7 +704,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
           <div className="panel-header">
             <div>
               <h2>Lịch sử gửi thông báo tới Web / Bot</h2>
-              <p className="panel-sub">Nếu gửi thất bại, hệ thống sẽ thử lại theo lịch. Cron kiểm tra các lượt đến hạn mỗi 5 phút.</p>
+              <p className="panel-sub">LadiPage chỉ gửi một lần. Hãy đối chiếu đơn tại cửa hàng nếu chưa rõ kết quả. Các kết nối khác thử lại theo lịch.</p>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -700,6 +715,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     ['success', 'Thành công'],
                     ['pending', 'Đang chờ gửi'],
                     ['failed', 'Lỗi'],
+                    ['dead', 'Đã dừng'],
                   ] as const
                 ).map(([val, label]) => (
                   <button
@@ -744,8 +760,8 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                 <tbody>
                   {deliveries.map((d) => {
                     const dt = formatShortDateTime(d.created_at);
-                    const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
-                    const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
+                    const is2xx = !d.error_code && d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
+                    const isErr = Boolean(d.error_code) || d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
                     const isPendingInit =
                       d.response_code === null && !d.error_code && d.status === 'pending' && d.attempt_number === 0;
                     const isInFlight =
@@ -770,7 +786,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {d.url}
+                            {d.url.startsWith('ladipage:') ? 'LadiPage Ecom Store' : d.url.startsWith('lark:') ? 'Lark Bot' : d.url}
                           </div>
                         </td>
                         <td className="mono">{d.transaction_id ? `#${d.transaction_id}` : '—'}</td>
@@ -782,6 +798,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                                 : d.error_code || (isPendingInit ? 'Đang gửi...' : 'LỖI')}
                             </span>
                             <span className="http-pill">{d.response_time_ms ?? 0} ms</span>
+                            {d.error_code === 'INVALID_LARK_ACK' && <span>{d.error_message}</span>}
                           </div>
                         </td>
                         <td className="mono">#{d.attempt_number}</td>
@@ -789,7 +806,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                           <StatusBadge status={d.status} attemptNumber={d.attempt_number} />
                         </td>
                         <td className="align-right">
-                          {d.status !== 'success' && !isInFlight && (
+                          {d.status !== 'success' && !isInFlight && !d.url.startsWith('ladipage:') && d.error_code !== 'SUPERSEDED' && (
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -868,33 +885,38 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     onClick={() => applyQuickPreset('sheets')}
                   >
                     <strong>Google Sheets</strong>
-                    <span>Tự ghi từng dòng giao dịch vào Google Trang tính</span>
+                    <span>Mẫu thử Apps Script, chỉ dùng dữ liệu giả</span>
                   </button>
                   <button
                     type="button"
                     className={`preset-option${quickPreset === 'lark' ? ' is-active' : ''}`}
                     onClick={() => applyQuickPreset('lark')}
                   >
-                    <strong>Larksuite Bot</strong>
-                    <span>Đẩy biến động số dư vào nhóm Lark Base / Bot</span>
+                    <strong>Lark Custom Bot</strong>
+                    <span>Báo tiền vào hoặc ra cho nhóm, mặc định ẩn số dư</span>
+                  </button>
+                  <button type="button" className={`preset-option${quickPreset === 'ladipage' ? ' is-active' : ''}`}
+                    onClick={() => applyQuickPreset('ladipage')}>
+                    <strong>LadiPage Ecom Store</strong>
+                    <span>Gửi khoản thu có mã đơn tới webhook của cửa hàng</span>
                   </button>
                 </div>
+                {quickPreset !== 'sheets' && (
+                  <a className="link-btn" style={{ marginTop: 10, display: 'inline-block' }}
+                    href={'#webhooks?guide=' + (quickPreset === 'sepay' ? 'woocommerce' : direct ? payloadFormat : 'webhook')}
+                    target="_blank" rel="noopener noreferrer">
+                    {quickPreset === 'sepay' ? 'Hướng dẫn Pay Personal cho WooCommerce' : direct ? 'Xem các bước cài đặt và kiểm tra' : 'Xem hướng dẫn webhook gửi ra'} ↗
+                  </a>
+                )}
                 {quickPreset === 'sepay' && <WooCommerceGuide />}
                 {quickPreset === 'sheets' && (
-                  <details className="raw-details" style={{ marginTop: 10 }}>
-                    <summary>
-                      <span>Mã Google Apps Script dán vào Google Sheets (Extensions → Apps Script)</span>
-                    </summary>
-                    <div className="raw-details-body">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                        <span style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
-                          Deploy Web App (Who has access: Anyone) rồi dán URL `https://script.google.com/.../exec` vào ô bên dưới.
-                        </span>
-                        <CopyButton value={GOOGLE_SHEETS_SCRIPT} label="Google Apps Script" text="Chép Script" size="sm" />
-                      </div>
-                      <pre className="code-block" style={{ maxHeight: 190 }}>{GOOGLE_SHEETS_SCRIPT}</pre>
-                    </div>
-                  </details>
+                  <div className="notice notice-warning" style={{ display: 'block', marginTop: 10 }}>
+                    <strong>Chỉ thử với dữ liệu giả và bảng tính riêng.</strong>
+                    <p>Mẫu này không xác thực nơi nhận. Không gửi thông tin ngân hàng thật tới một Web App công khai.</p>
+                    <a href="#webhooks?guide=google-sheets" target="_blank" rel="noopener noreferrer">
+                      Xem hướng dẫn Google Sheets và các bước kiểm tra
+                    </a>
+                  </div>
                 )}
               </div>
             )}
@@ -916,6 +938,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                 <select
                   className="select"
                   value={filterType}
+                  disabled={payloadFormat === 'ladipage'}
                   onChange={(e) => setFilterType(e.target.value as 'credit' | 'debit' | 'both')}
                 >
                   <option value="credit">Chỉ khi có Tiền vào (+)</option>
@@ -925,18 +948,47 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
               </label>
             </div>
 
-            <label className="field">
-              <span className="field-label">Đường dẫn nhận báo đơn (bắt đầu bằng https://)</span>
+            {direct && (
+              <div className="notice notice-info" style={{ display: 'block' }}>
+                {payloadFormat === 'lark' ? <>
+                  <strong>Trong nhóm Lark trên máy tính</strong>
+                  <p>Settings → Bots → Add Bot → Custom Bot. Chép URL Webhook. Nếu bật xác minh chữ ký, nhập cả khóa của bot.</p>
+                  <p>Mặc định nhóm chỉ thấy ngân hàng, chiều giao dịch, số tiền và giờ Việt Nam. Nút Gửi thử sẽ gửi một tin có nhãn [THỬ] vào nhóm.</p>
+                  <a href="https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/bot-v3/use-custom-bots-in-a-group" target="_blank" rel="noopener noreferrer">Hướng dẫn Lark ↗</a>
+                </> : <>
+                  <strong>Trong LadiPage Ecom Store</strong>
+                  <p>Cài đặt → Thanh toán → Chuyển khoản qua ngân hàng → Tự động xác nhận thanh toán. Sao chép URL ở mục Xác nhận qua Webhook.</p>
+                  <p>Lưu URL đó vào biến bí mật <code>LADIPAGE_WEBHOOK_URL</code> của Worker. Chỉ dùng một cửa hàng cho mỗi Worker. Nếu đổi URL, tắt và bật lại kết nối.</p>
+                  <p>Chỉ nhận webhook ngân hàng gốc bằng VND, có mã tham chiếu, thời gian và một mã đơn trong nội dung (VD: LDP1301). Không gửi mẫu vì có thể làm thay đổi đơn thật.</p>
+                  <p>Gửi thành công chỉ cho biết máy chủ đã nhận thông báo. Hãy kiểm tra số tiền và trạng thái đơn trong Ecom Store.</p>
+                  <a href="https://help.ladipage.vn/ecom/tu-dong-xac-nhan-thanh-toan-qua-webhook" target="_blank" rel="noopener noreferrer">Mục 1: Hệ thống tự triển khai ↗</a>
+                </>}
+                {!editing && <p><strong>Kết nối mới mặc định tắt.</strong> Kiểm tra đúng tài khoản trước khi bật ở danh sách nơi nhận.</p>}
+              </div>
+            )}
+            {payloadFormat !== 'ladipage' && <label className="field">
+              <span className="field-label">{direct ? 'URL Webhook bí mật (HTTPS)' : 'Đường dẫn nhận báo đơn (bắt đầu bằng https://)'}</span>
               <input
-                type="url"
+                type={direct ? 'password' : 'url'}
+                autoComplete="off"
                 className="input mono"
-                placeholder="https://myshop.vn/wp-json/sepay/v1/webhook"
+                placeholder={direct ? editing ? 'Để trống để giữ URL đã lưu' : 'Dán URL do dịch vụ cung cấp' : 'https://myshop.vn/wp-json/sepay/v1/webhook'}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                required
+                required={!direct || !editing}
               />
-            </label>
-
+            </label>}
+            {payloadFormat === 'lark' && <>
+              <label><input type="checkbox" checked={showBalance} onChange={e => setShowBalance(e.target.checked)} /> Chia sẻ cả số dư sau giao dịch nếu có</label>
+              <label><input type="checkbox" checked={authType === 'hmac'} onChange={e => setAuthType(e.target.checked ? 'hmac' : 'none')} /> Xác minh chữ ký Lark (HMAC-SHA256)</label>
+              {authType === 'hmac' && <label className="field">
+                <span className="field-label">Khóa xác minh của bot</span>
+                <input className="input mono" type="password" autoComplete="new-password" value={secretKey}
+                  placeholder={editing?.secret_key && !url ? 'Để trống để giữ khóa cũ' : 'Dán khóa từ Lark'}
+                  required={!editing?.secret_key || Boolean(url)} onChange={e => setSecretKey(e.target.value)} />
+              </label>}
+            </>}
+            {!direct && <>
             <div className="form-grid">
               <label className="field">
                 <span className="field-label">Kiểu tin nhắn gửi đi</span>
@@ -985,7 +1037,11 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     <span>Cách kiểm tra chữ ký HMAC-SHA256 (dành cho lập trình viên)</span>
                   </summary>
                   <div className="raw-details-body">
-                    <pre className="code-block">{`// Header: X-Webhook-Signature: sha256=<hex>\nconst sig = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');\nif (req.headers['x-webhook-signature'] !== 'sha256=' + sig) return 401;`}</pre>
+                    <p>Trước khi đọc JSON, kiểm tra <code>X-SePay-Timestamp</code> (giây Unix, ví dụ chỉ chấp nhận sai lệch tối đa 5 phút).
+                      Tính HMAC-SHA256 bằng khóa riêng trên chuỗi thời gian, dấu chấm và đúng các byte gốc của yêu cầu.</p>
+                    <pre className="code-block">{`X-SePay-Signature: sha256=<hex HMAC(timestamp + "." + rawBody)>`}</pre>
+                    <p>So sánh chữ ký theo thời gian hằng. Từ chối nếu sai, không chuyển sang chữ ký cũ.
+                      <code> X-Signature</code> là biến thể tương thích riêng chỉ ký phần thân gốc, không chứa thời gian.</p>
                   </div>
                 </details>
               </div>
@@ -1031,8 +1087,9 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
               </div>
             )}
 
+            </>}
             {/* Progressive Disclosure: Optional Filters */}
-            <div>
+            {!direct && <div>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -1049,9 +1106,9 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                 />
                 <span>Tuỳ chọn lọc nâng cao (theo ngân hàng, số tài khoản, mã đơn...)</span>
               </button>
-            </div>
+            </div>}
 
-            {showAdvancedRule && (
+            {(direct || showAdvancedRule) && (
               <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="form-grid">
                   <div className="field">
@@ -1061,7 +1118,8 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     <input
                       id="webhook-prefixes-input"
                       className="input mono"
-                      placeholder="Trống = mọi GD (VD: DH, ORD)"
+                      placeholder={payloadFormat === 'ladipage' ? 'Một tiền tố, VD: LDP' : 'Trống = mọi GD (VD: DH, ORD)'}
+                      required={payloadFormat === 'ladipage'}
                       value={prefixesInput}
                       onChange={(e) => setPrefixesInput(e.target.value)}
                     />
@@ -1080,7 +1138,9 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     <span className="field-label">Chỉ nhận từ Số tài khoản này</span>
                     <input
                       className="input mono"
-                      placeholder="Trống = mọi số tài khoản"
+                      placeholder={direct ? 'Đủ 6–19 chữ số, giữ số 0 đầu' : 'Trống = mọi số tài khoản'}
+                      required={direct}
+                      pattern={direct ? '[0-9]{6,19}' : undefined}
                       value={filterAccount}
                       onChange={(e) => setFilterAccount(e.target.value)}
                     />
@@ -1099,7 +1159,14 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                   />
                 </label>
 
-                <div className="field">
+                {direct ? <label className="field">
+                  <span className="field-label">Ngân hàng của tài khoản trên (khớp chính xác)</span>
+                  <select className="select" required value={filterBanksInput.length === 1 ? filterBanksInput[0] : ''}
+                    onChange={e => setFilterBanksInput([e.target.value])}>
+                    <option value="">Chọn ngân hàng</option>
+                    {VIETQR_BANKS.map(bank => <option key={bank.code} value={bank.code}>{bank.shortName}</option>)}
+                  </select>
+                </label> : <div className="field">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="field-label">
                       Giới hạn ngân hàng ({filterBanksInput.length > 0 ? `Đã chọn ${filterBanksInput.length}` : 'Tất cả ngân hàng'})
@@ -1131,7 +1198,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                       );
                     })}
                   </div>
-                </div>
+                </div>}
 
                 <label className="switch-row" style={{ cursor: 'pointer', background: 'var(--bg-surface)' }}>
                   <div className="switch-copy">
@@ -1141,6 +1208,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                   <input
                     type="checkbox"
                     checked={onlyWithCode}
+                    disabled={payloadFormat === 'ladipage'}
                     onChange={(e) => setOnlyWithCode(e.target.checked)}
                   />
                 </label>
@@ -1161,7 +1229,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                   </label>
                 )}
 
-                <label className="field">
+                {!direct && <label className="field">
                   <span className="field-label">Thông tin gửi kèm nâng cao (tuỳ chọn)</span>
                   <input
                     className="input mono"
@@ -1169,7 +1237,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     value={extraHeaders}
                     onChange={(e) => setExtraHeaders(e.target.value)}
                   />
-                </label>
+                </label>}
               </div>
             )}
           </div>
@@ -1179,7 +1247,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
               Huỷ
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo kết nối'}
+              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : direct ? 'Lưu ở trạng thái tắt' : 'Tạo kết nối'}
             </button>
           </div>
         </form>
@@ -1238,14 +1306,14 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                 />
               </label>
 
-              <label className="field">
+              {testingRule?.payload_format !== 'lark' && <label className="field">
                 <span className="field-label">Mã đơn thử</span>
                 <input
                   className="input mono"
                   value={testOrder}
                   onChange={(e) => setTestOrder(e.target.value)}
                 />
-              </label>
+              </label>}
             </div>
 
             <button

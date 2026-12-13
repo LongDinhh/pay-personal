@@ -44,11 +44,8 @@ import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { useReceivingAccounts } from './receiving-accounts';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
 import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
-import { BugReportModal } from './components/BugReportModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/Toast';
-import { TransactionDetailDrawer } from './components/TransactionDetailDrawer';
-import { UpdateModal } from './components/UpdateModal';
 import {
   installGlobalErrorListeners,
   OPEN_BUG_REPORT_EVENT,
@@ -66,6 +63,16 @@ import { ThemePicker } from './theme';
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
 import type { SettingsSection } from './views/SettingsView';
+
+const TransactionDetailDrawer = lazy(() =>
+  import('./components/TransactionDetailDrawer').then((m) => ({ default: m.TransactionDetailDrawer })),
+);
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })),
+);
+const BugReportModal = lazy(() =>
+  import('./components/BugReportModal').then((m) => ({ default: m.BugReportModal })),
+);
 
 const TransactionsView = lazy(() =>
   import('./views/TransactionsView').then((m) => ({ default: m.TransactionsView })),
@@ -120,6 +127,23 @@ const McpControlView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./views/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
+
+// Keep a dialog mounted after first use: native close() restores focus and the
+// transaction drawer can reuse its short-lived account options on reopen.
+function DeferredDialog({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+  if (!mounted && !open) return null;
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<span className="sr-only" role="status">Đang mở hộp thoại…</span>}>
+        {children}
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 
 function RouteFallback() {
   return (
@@ -986,35 +1010,41 @@ function WorkspaceShell() {
         </button>
       </nav>
 
-      <TransactionDetailDrawer
-        voiceAllowed={enabled(prefs, 'voice')}
-        transactionId={inspectTxId}
-        refreshTrigger={refreshTick}
-        onClose={() => setInspectTxId(null)}
-        onNavigate={navigate}
-        onPrintTransaction={enabled(prefs, 'billing') ? openPrintForTransaction : undefined}
-        onChanged={() => {
-          setRefreshTick((n) => n + 1);
-          setLastSyncClock(formatClock(new Date()));
-        }}
-      />
-      <UpdateModal
-        open={updateModalOpen}
-        status={versionStatus}
-        checking={checkingVersion}
-        onClose={() => setUpdateModalOpen(false)}
-        onCheckNow={() => void checkForUpdates(true)}
-        onDismissVersion={handleDismissUpdateVersion}
-      />
-      <BugReportModal
-        open={bugModalOpen}
-        initialContext={bugInitialContext}
-        activeTab={tab}
-        upstreamRepo={versionStatus?.upstream_repo}
-        realtimeStatus={realtimeStatus}
-        isOnline={pwa.isOnline}
-        onClose={() => setBugModalOpen(false)}
-      />
+      <DeferredDialog open={inspectTxId !== null}>
+        <TransactionDetailDrawer
+          voiceAllowed={enabled(prefs, 'voice')}
+          transactionId={inspectTxId}
+          refreshTrigger={refreshTick}
+          onClose={() => setInspectTxId(null)}
+          onNavigate={navigate}
+          onPrintTransaction={enabled(prefs, 'billing') ? openPrintForTransaction : undefined}
+          onChanged={() => {
+            setRefreshTick((n) => n + 1);
+            setLastSyncClock(formatClock(new Date()));
+          }}
+        />
+      </DeferredDialog>
+      <DeferredDialog open={updateModalOpen}>
+        <UpdateModal
+          open={updateModalOpen}
+          status={versionStatus}
+          checking={checkingVersion}
+          onClose={() => setUpdateModalOpen(false)}
+          onCheckNow={() => void checkForUpdates(true)}
+          onDismissVersion={handleDismissUpdateVersion}
+        />
+      </DeferredDialog>
+      <DeferredDialog open={bugModalOpen}>
+        <BugReportModal
+          open={bugModalOpen}
+          initialContext={bugInitialContext}
+          activeTab={tab}
+          upstreamRepo={versionStatus?.upstream_repo}
+          realtimeStatus={realtimeStatus}
+          isOnline={pwa.isOnline}
+          onClose={() => setBugModalOpen(false)}
+        />
+      </DeferredDialog>
     </div>
     </PreferencesContext.Provider>
   );

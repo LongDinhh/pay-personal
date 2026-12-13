@@ -52,6 +52,7 @@ import {
   verifyPasswordPbkdf2,
 } from './crypto';
 import { assertAllowedWebhookUrl } from './dispatcher';
+import { checkDirectRule, isDirect, ladiEndpoint } from './direct-webhooks';
 import type { Env } from './env';
 import {
   isMaskedSecretPlaceholder,
@@ -2213,8 +2214,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     weekAggRes,
     confirmationRes,
     savedAccountsRes,
-    lastTxRes,
-    rankedBalRes,
+    accountActivityRes,
   ] = await db.batch([
     db.prepare('SELECT total_count, wh_success_count, wh_failed_count FROM tx_global_stats WHERE id = 1'),
     db.prepare('SELECT COUNT(*) AS cnt FROM webhooks WHERE is_active = 1'),
@@ -2240,19 +2240,23 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
        ORDER BY id DESC LIMIT 5`,
     ),
     db.prepare(BANK_ACCOUNTS_SQL),
+    // Group once, then seek the newest non-null balance in the partial index.
+    // IS also matches accounts whose number is NULL; a newer event may have no balance.
     db.prepare(
-      'SELECT bank_code, account_number, MAX(transaction_date) AS last_tx_at FROM transactions GROUP BY bank_code, account_number',
-    ),
-    db.prepare(
-      `WITH ranked_bal AS (
-        SELECT bank_code, account_number, bank_name, balance_after, transaction_date,
-          ROW_NUMBER() OVER (PARTITION BY bank_code, account_number ORDER BY transaction_date DESC, id DESC) AS rn
+      `WITH latest_tx AS (
+        SELECT bank_code, account_number, MAX(transaction_date) AS last_tx_at
         FROM transactions
-        WHERE balance_after IS NOT NULL
+        GROUP BY bank_code, account_number
       )
-      SELECT bank_code, account_number, bank_name, balance_after, transaction_date
-      FROM ranked_bal
-      WHERE rn = 1`,
+      SELECT a.bank_code, a.account_number, a.last_tx_at,
+        b.transaction_date AS balance_at, b.balance_after
+      FROM latest_tx a
+      LEFT JOIN transactions b ON b.id = (
+        SELECT id FROM transactions
+        WHERE bank_code = a.bank_code AND account_number IS a.account_number
+          AND balance_after IS NOT NULL
+        ORDER BY transaction_date DESC, id DESC LIMIT 1
+      )`,
     ),
   ]);
 
@@ -2295,9 +2299,16 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     }
   }
 
-  for (const r of lastTxRes.results as Array<{ bank_code: string; account_number: string | null; last_tx_at: string }>) {
+  const latestBalanceDates = new Map<string, string>();
+  for (const r of accountActivityRes.results as Array<{
+    bank_code: string;
+    account_number: string | null;
+    last_tx_at: string;
+    balance_at: string | null;
+    balance_after: number | null;
+  }>) {
     const code = String(r.bank_code || 'OTHER').toUpperCase();
-    const { entry } = resolveAccountSummaryEntry(
+    const { key, entry } = resolveAccountSummaryEntry(
       savedAccounts,
       accSummaryMap,
       code,
@@ -2307,21 +2318,12 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     if (!entry.last_tx_at || (r.last_tx_at && r.last_tx_at > entry.last_tx_at)) {
       entry.last_tx_at = r.last_tx_at;
     }
-  }
 
-  const latestBalanceDates = new Map<string, string>();
-  for (const r of rankedBalRes.results as Array<{
-    bank_code: string;
-    account_number: string | null;
-    bank_name: string | null;
-    balance_after: number | null;
-    transaction_date: string;
-  }>) {
-    if (r.balance_after === null || r.balance_after === undefined) continue;
-    const { key, entry } = resolveAccountSummaryEntry(savedAccounts, accSummaryMap, r.bank_code, r.account_number, r.bank_name);
+    // Several raw numbers can resolve to one saved account.
+    if (r.balance_after === null || r.balance_at === null) continue;
     const prevBalDate = latestBalanceDates.get(key);
-    if (!prevBalDate || r.transaction_date > prevBalDate) {
-      latestBalanceDates.set(key, r.transaction_date);
+    if (!prevBalDate || r.balance_at > prevBalDate) {
+      latestBalanceDates.set(key, r.balance_at);
       entry.latest_balance = Number(r.balance_after);
     }
   }
@@ -2402,7 +2404,7 @@ export async function getWebhookById(db: D1Database, id: number): Promise<Webhoo
   return row ? mapWebhookRow(row) : null;
 }
 
-const VALID_PAYLOAD_FORMATS = new Set(['sepay', 'standard', 'custom']);
+const VALID_PAYLOAD_FORMATS = new Set(['sepay', 'standard', 'custom', 'lark', 'ladipage']);
 const VALID_AUTH_TYPES = new Set(['hmac', 'api_key', 'bearer', 'none']);
 const VALID_FILTER_TYPES = new Set(['credit', 'debit', 'both']);
 
@@ -2423,6 +2425,7 @@ export async function createWebhook(db: D1Database, input: Partial<WebhookRule>)
   if (!VALID_FILTER_TYPES.has(filterType)) throw new Error('Loại lọc filter_type không hợp lệ');
   const filterBanks = sanitizeStringArray(input.filter_banks, 'filter_banks');
   const codePrefixes = sanitizeStringArray(input.code_prefixes, 'code_prefixes');
+  checkDirectRule({ ...input, filter_banks: filterBanks, code_prefixes: codePrefixes, auth_type: authType, filter_type: filterType });
   const rawMinAmt = Number(input.min_amount || 0);
   const minAmount = Number.isFinite(rawMinAmt) ? Math.max(0, rawMinAmt) : 0;
 
@@ -2452,7 +2455,7 @@ export async function createWebhook(db: D1Database, input: Partial<WebhookRule>)
       input.only_with_code ? 1 : 0,
       minAmount,
       input.require_sepay_ack ? 1 : 0,
-      input.is_active === undefined ? 1 : input.is_active ? 1 : 0,
+      isDirect(payloadFormat) ? 0 : input.is_active === undefined ? 1 : input.is_active ? 1 : 0,
       now,
       now,
     )
@@ -2468,6 +2471,7 @@ export async function updateWebhook(
   id: number,
   patch: Partial<WebhookRule>,
   allowLocal = false,
+  ladiUrl?: string,
 ): Promise<WebhookRule | null> {
   const existing = await getWebhookById(db, id);
   if (!existing) return null;
@@ -2494,6 +2498,24 @@ export async function updateWebhook(
   if (!VALID_FILTER_TYPES.has(merged.filter_type)) throw new Error('Loại lọc filter_type không hợp lệ');
   const filterBanks = sanitizeStringArray(merged.filter_banks, 'filter_banks');
   const codePrefixes = sanitizeStringArray(merged.code_prefixes, 'code_prefixes');
+  if (existing.payload_format !== merged.payload_format && (isDirect(existing.payload_format) || isDirect(merged.payload_format))) {
+    throw new Error('Tạo kết nối riêng khi đổi dịch vụ.');
+  }
+  if (merged.payload_format === 'ladipage') {
+    if (patch.url !== undefined) throw new Error('URL LadiPage chỉ được cấu hình trong Worker.');
+    if (merged.is_active) {
+      const endpoint = ladiEndpoint(ladiUrl);
+      assertAllowedWebhookUrl(endpoint, false);
+      const pin = 'ladipage:' + await sha256Hex(endpoint);
+      if (existing.is_active && existing.url !== pin) throw new Error('URL đã đổi. Hãy tắt, kiểm tra và bật lại kết nối.');
+      merged.url = pin;
+    }
+  }
+  if (isDirect(merged.payload_format) && typeof merged.is_active !== 'boolean') throw new Error('Trạng thái không hợp lệ.');
+  checkDirectRule({ ...merged, filter_banks: filterBanks, code_prefixes: codePrefixes });
+  if (merged.payload_format === 'lark' && merged.url !== existing.url && merged.auth_type === 'hmac' && !cleanPatchSecret) {
+    throw new Error('Vui lòng nhập lại khóa của bot Lark mới.');
+  }
   const rawMinAmt = Number(merged.min_amount || 0);
   const minAmount = Number.isFinite(rawMinAmt) ? Math.max(0, rawMinAmt) : 0;
 

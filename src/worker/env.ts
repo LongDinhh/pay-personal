@@ -16,6 +16,7 @@ export interface Env {
   STAFF_ACCOUNTS_ENABLED?: string;
   SESSION_SECRET?: string;
   INGEST_SECRET?: string;
+  LADIPAGE_WEBHOOK_URL?: string;
   APP_TITLE?: string;
   ALLOW_LOCAL_WEBHOOKS?: string;
   TURNSTILE_SITE_KEY?: string;

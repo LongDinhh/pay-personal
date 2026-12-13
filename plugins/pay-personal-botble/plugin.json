@@ -1,0 +1,15 @@
+{
+    "id": "botble/pay-personal-botble",
+    "name": "Pay Personal VietQR (staging)",
+    "namespace": "Botble\\PayPersonalBotble\\",
+    "provider": "Botble\\PayPersonalBotble\\Providers\\PayPersonalServiceProvider",
+    "author": "Pay Personal",
+    "url": "https://github.com/ptn1411/pay-personal",
+    "version": "0.1.0",
+    "description": "Chuyển khoản VND qua VietQR của Pay Personal. Bản dành cho cửa hàng thử.",
+    "minimum_core_version": "7.3.0",
+    "require": [
+        "botble/payment",
+        "botble/ecommerce"
+    ]
+}

@@ -505,7 +505,7 @@ async function commitParsedTransaction(params: {
       return null;
     });
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
-    const dispatchAndSchedule = dispatchWebhooksForTransaction(db, createdTx, settings, allowLocal, params.bankInput).then(
+    const dispatchAndSchedule = dispatchWebhooksForTransaction(db, createdTx, settings, allowLocal, params.bankInput, env.LADIPAGE_WEBHOOK_URL).then(
       async (deliveryIds) => {
         if (deliveryIds.length > 0) {
           await syncRealtimeAlarmFromDb(env);

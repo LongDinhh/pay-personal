@@ -745,7 +745,7 @@ export function buildOpenApiV1Spec(origin: string, appTitle: string): Record<str
       title: `${appTitle} — Open API & Realtime Stream v1`,
       version: APP_VERSION,
       description:
-        'Scoped REST & WebSocket Hibernation API for Pay Personal. Zero idle compute on Cloudflare Free.',
+        'Scoped REST & WebSocket Hibernation API for Pay Personal. Hibernation can reduce idle duration charges; plan limits still apply.',
     },
     servers: [
       { url: cleanOrigin, description: 'HTTPS REST API' },
@@ -765,7 +765,7 @@ export function buildOpenApiV1Spec(origin: string, appTitle: string): Record<str
       },
       '/api/v1/stream': {
         get: {
-          summary: 'WebSocket Hibernation Realtime Stream (events:stream or transactions:read)',
+          summary: 'WebSocket Hibernation Realtime Stream (events:stream, transactions:read or links:read)',
           description:
             'Upgrade to WebSocket. Authenticate via Authorization: Bearer ppk_..., X-Api-Key: ppk_..., or Sec-WebSocket-Protocol: pay-v1, ppk_.... Pass ?since_id=N to replay up to 100 missed events from DO SQLite.',
           parameters: [

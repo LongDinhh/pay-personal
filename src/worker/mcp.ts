@@ -1,3 +1,4 @@
+import { publicEndpoint } from './direct-webhooks';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
 import {
   CATALOG_MAPPING_PRESETS,
@@ -267,6 +268,7 @@ function toPublicMcpSettings(s: AppSettings, canWrite = s.mcp_allow_write): Publ
 function redactWebhookRule(rule: WebhookRule): WebhookRule {
   return {
     ...rule,
+    ...publicEndpoint(rule),
     secret_key: rule.secret_key ? '***' : null,
     api_key: rule.api_key ? '***' : null,
     extra_headers: rule.extra_headers ? '***' : null,
