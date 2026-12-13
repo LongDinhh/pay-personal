@@ -55,7 +55,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('iPhone: unverified, write-only per-device inbox', () => {
   it('keeps migration aligned and safe to apply twice', async () => {
-    const sql = readFileSync(new URL('../migrations/0017_iphone_devices.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../migrations/0017_iphone_devices.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(sql.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)).toEqual(IPHONE_SCHEMA);
     await env.DB.exec(sql);
     await env.DB.exec(sql);
@@ -180,7 +180,7 @@ describe('iPhone: unverified, write-only per-device inbox', () => {
   });
 
   it('only encodes static help in the local QR, never the API key or a dynamic app page', () => {
-    const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const ui = read('src/client/views/IphoneDevices.tsx');
     expect(ui).toContain("window.location.origin + '/iphone-setup/'");
     expect(ui).toContain('QRCode.toDataURL(help,');

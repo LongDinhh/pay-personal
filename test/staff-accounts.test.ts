@@ -72,7 +72,7 @@ beforeEach(async () => {
 
 describe('Opt-in named staff accounts', () => {
   it('keeps bootstrap aligned and migrations safe to reapply; without opt-in no new route or proofs', async () => {
-    const sql = readFileSync(new URL('../migrations/0016_staff_accounts.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../migrations/0016_staff_accounts.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(sql.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)).toEqual(STAFF_SCHEMA);
     await env.DB.exec(sql);
     delete env.STAFF_ACCOUNTS_ENABLED;
