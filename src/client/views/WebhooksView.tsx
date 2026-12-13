@@ -19,6 +19,7 @@ import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
 import { formatShortDateTime, StatusBadge } from './DashboardView';
 import { OpenApiPanel } from './OpenApiPanel';
+import { WooCommerceGuide } from './WooCommerceGuide';
 
 interface LiveTestOutcome {
   ok: boolean;
@@ -434,6 +435,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
         </div>
       </header>
 
+      {subTab === 'endpoints' && <WooCommerceGuide />}
       {subTab === 'openapi' ? (
         <OpenApiPanel refreshTrigger={refreshTrigger} />
       ) : subTab === 'endpoints' ? (
@@ -451,7 +453,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
               </div>
               <h3>Chưa gắn địa chỉ nhận đơn nào</h3>
               <p>
-                Nếu bạn có Website bán hàng (plugin SePay WooCommerce), workflow n8n hoặc nhóm Discord, hãy bấm nút bên dưới để hệ thống tự báo đơn mỗi khi có khách chuyển khoản.
+                Thêm địa chỉ nhận để Pay Personal gửi thông báo giao dịch tới website, n8n hoặc nhóm chat.
               </p>
               <button type="button" className="btn btn-primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden="true" />
@@ -842,7 +844,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     onClick={() => applyQuickPreset('sepay')}
                   >
                     <strong>Web WordPress / SePay</strong>
-                    <span>Tự duyệt đơn WooCommerce theo chuẩn 12 trường SePay</span>
+                    <span>Gửi 12 trường tới website tương thích SePay</span>
                   </button>
                   <button
                     type="button"
@@ -877,6 +879,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     <span>Đẩy biến động số dư vào nhóm Lark Base / Bot</span>
                   </button>
                 </div>
+                {quickPreset === 'sepay' && <WooCommerceGuide />}
                 {quickPreset === 'sheets' && (
                   <details className="raw-details" style={{ marginTop: 10 }}>
                     <summary>

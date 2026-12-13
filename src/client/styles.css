@@ -2053,6 +2053,39 @@ dialog.modal-box {
   padding: 0 12px 12px;
 }
 
+.woo-guide {
+  margin-bottom: 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.woo-guide summary {
+  gap: 8px;
+  color: var(--brand-ink);
+}
+
+.woo-guide summary span { flex: 1; }
+.woo-guide[open] summary svg:last-child { transform: rotate(180deg); }
+.woo-guide .raw-details-body { max-width: 84ch; }
+.woo-guide ol { padding-left: 22px; }
+.woo-guide li + li { margin-top: 10px; }
+.woo-guide .code-block { margin-top: 8px; }
+.woo-guide a { color: var(--brand-ink); text-decoration: underline; }
+
+.woo-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.woo-options [aria-pressed="true"] {
+  color: var(--brand-ink);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
 /* ─── Key-Value Grid & Code Blocks ──────────────────────────────────────── */
 .kv-grid {
   display: grid;
