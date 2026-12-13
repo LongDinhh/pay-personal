@@ -90,6 +90,17 @@ interface AiClassifierPayload {
   reason?: unknown;
 }
 
+/** A payer's completed Agribank merchant receipt is not a credit alert. */
+function isConfirmedAgribankPayment(parsed: ParsedTransactionResult, text: string): boolean {
+  if (!parsed.is_transaction || parsed.amount <= 0 || parsed.transaction_type !== 'debit'
+    || !['VBA', 'AGRIBANK'].includes(parsed.bank_code)) {
+    return false;
+  }
+  const folded = text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ₫]/g, 'd')
+    .toLowerCase().replace(/\s+/g, ' ');
+  return /\bquy khach (?:da|vua) thanh toan thanh cong(?: so tien)? [0-9][0-9.,]{0,19}\s*(?:vnd|d) cho\b/.test(folded);
+}
+
 export function shouldInvokeAiFallback(
   regexResult: ParsedTransactionResult,
   subject: string,
@@ -98,6 +109,7 @@ export function shouldInvokeAiFallback(
   const cleanText = (text || '').trim();
   if (!cleanText) return false;
   if (isExplicitNonTransactionNotice(subject, cleanText)) return false;
+  if (isConfirmedAgribankPayment(regexResult, cleanText)) return false;
 
   // High-confidence regex match requires structural anchors (balance snapshot, +/- sign, or known bank with account/ref/completed verb+amount)
   const hasStructuralAnchor =
@@ -183,7 +195,12 @@ function applyClassifiedPayload(params: {
     };
   }
 
-  const direction = data.transaction_type === 'debit' ? 'debit' : 'credit';
+  // Missing or invalid direction is not evidence of money in. Keep the
+  // deterministic result (including a rejected parse) instead of guessing.
+  if (data.transaction_type !== 'debit' && data.transaction_type !== 'credit') {
+    return { usedAi: false, aiReason: 'AI chưa xác định được chiều giao dịch.', result: params.fallback };
+  }
+  const direction = data.transaction_type;
   const bankHint =
     (typeof data.bank_code === 'string' && data.bank_code.trim()) ||
     (typeof data.bank_name === 'string' && data.bank_name.trim()) ||
@@ -303,6 +320,19 @@ export async function classifyWithWorkersAi(params: {
     subject: params.subject,
     text: params.text,
   });
+
+  // Also protect the direct/diagnostic classifier, not just the automatic gate.
+  if (isConfirmedAgribankPayment(params.fallback, params.text)) {
+    return {
+      result: params.fallback,
+      usedAi: false,
+      aiReason: 'Mẫu Agribank báo đã thanh toán: tiền ra.',
+      providerUsed: 'none',
+      modelUsed: selectedModel,
+      promptUsed,
+      latencyMs: Math.max(1, Date.now() - t0),
+    };
+  }
 
   let customErrorMsg: string | undefined;
   const customSettings = params.settings;

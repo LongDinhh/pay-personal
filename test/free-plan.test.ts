@@ -78,7 +78,7 @@ it('sends opt-in AI warnings in the background with a shared 60s cooldown and no
     telegram_bot_token: '123456:testsecret_abcdefghijklmnop',
     telegram_chat_id: '-1234567, -9876543',
   } as AppSettings;
-  const ai = { run: async () => ({ response: JSON.stringify({ is_transaction: true, amount: 12000 }) }) } as unknown as Ai;
+  const ai = { run: async () => ({ response: JSON.stringify({ is_transaction: true, transaction_type: 'credit', amount: 12000 }) }) } as unknown as Ai;
   const run = () => classifyWithWorkersAi({
     settings, ai, waitUntil, text: 'private-notification', subject: '', sender: 'VCB',
     fallback: { amount: 0, bank_code: 'VCB' } as ParsedTransactionResult,
