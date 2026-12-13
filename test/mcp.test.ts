@@ -320,7 +320,7 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
     expect(checkBefore.status).toBe('unpaid');
     expect(checkBefore.remaining_amount).toBe(200000);
 
-    // 6. Record transaction via MCP -> reconciles Payment Link
+    // 6. A manual ledger entry can never confirm a bank payment.
     const recRes = await callMcp(env, mcpKey, {
       jsonrpc: '2.0',
       id: 16,
@@ -337,6 +337,21 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
     });
     const recJson = (await recRes.json()) as { result: { structuredContent: { status: string } } };
     expect(recJson.result.structuredContent.status).toBe('processed');
+
+    const manualOnly = await callMcp(env, mcpKey, {
+      jsonrpc: '2.0', id: 161, method: 'tools/call',
+      params: { name: 'check_order_payment', arguments: { order_code: 'AIMCP01' } },
+    });
+    expect(await manualOnly.json()).toMatchObject({
+      result: { structuredContent: { paid: false, total_received: 0, matched_transactions: [] } },
+    });
+    // A subsequent bank notification must not be deduped against the manual entry.
+    const real = await worker.fetch(new Request('http://localhost/api/ingest/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': env.INGEST_SECRET! },
+      body: JSON.stringify({ bank_code: 'TPB', account_number: '69238686888', order_id: 'AIMCP01', amount: 200000 }),
+    }), env);
+    expect(await real.json()).toMatchObject({ status: 'processed' });
 
     // 7. Check order payment after transfer -> paid!
     const checkAfter = ((await (

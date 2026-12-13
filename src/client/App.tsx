@@ -108,6 +108,9 @@ const PublicCheckoutView = lazy(() =>
 const PrivacyPolicyView = lazy(() =>
   import('./views/PrivacyPolicyView').then((m) => ({ default: m.PrivacyPolicyView })),
 );
+const NamedStaffView = lazy(() =>
+  import('./views/NamedStaffView').then((m) => ({ default: m.NamedStaffView })),
+);
 const StaffPortalView = lazy(() =>
   import('./views/StaffPortalView').then((m) => ({ default: m.StaffPortalView })),
 );
@@ -1052,6 +1055,10 @@ export default function App() {
         </Suspense>
       </ToastProvider>
     );
+  }
+
+  if (pathname === '/staff' || pathname === '/staff/') {
+    return <Suspense fallback={<RouteFallback />}><NamedStaffView /></Suspense>;
   }
 
   if (staffMatch) {

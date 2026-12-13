@@ -481,6 +481,20 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
         arguments: { amount: 80000, order_code: 'ORD_LINK_1', description: 'ORD_LINK_1 coc 80k' },
       },
     });
+    // A manual row must not reduce the QR balance; only the confirmed transfer counts.
+    const manualOnly = await callMcp(env, mcpKey, {
+      jsonrpc: '2.0', id: 251, method: 'tools/call',
+      params: { name: 'check_order_payment', arguments: { order_code: 'ORD_LINK_1' } },
+    });
+    expect(await manualOnly.json()).toMatchObject({
+      result: { structuredContent: { status: 'unpaid', qr_amount: 200000, matched_transactions: [] } },
+    });
+    const receipt = await worker.fetch(new Request('http://localhost/api/ingest/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': env.INGEST_SECRET! },
+      body: JSON.stringify({ bank_code: 'TPB', account_number: '69238686888', order_id: 'ORD_LINK_1', amount: 80000 }),
+    }), env);
+    expect(await receipt.json()).toMatchObject({ status: 'processed' });
     const underpaidRes = await callMcp(env, mcpKey, {
       jsonrpc: '2.0',
       id: 26,

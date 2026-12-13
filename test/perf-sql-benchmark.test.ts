@@ -652,12 +652,13 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     const outcome = await ingestWebhookJson({
       db,
       env,
-      rawBody: '{"gateway":"VCB","transferAmount":50000,"transferType":"in","content":"CK-ORD-OVER2"}',
+      rawBody: '{"gateway":"VCB","accountNumber":"0011","transferAmount":50000,"transferType":"in","content":"CK-ORD-OVER2"}',
       body: {
         gateway: 'VCB',
         transferAmount: 50000,
         transferType: 'in',
         content: 'CK-ORD-OVER2',
+        accountNumber: '0011',
         referenceCode: 'REF_PIPE_1',
       },
       waitUntil: (p) => backgroundTasks.push(p),
@@ -681,6 +682,11 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
       )
       .bind(futureIso, futureIso)
       .run();
+    // An allocation must reference a real persisted transfer, not just a caller-supplied object.
+    await db.prepare(`INSERT INTO transactions (id, amount, bank_code, bank_name, account_number,
+      transaction_type, transaction_date, description, source, created_at)
+      VALUES (9999, 100000, 'MB', 'MB Bank', '0901', 'credit', ?, 'Thanh toan ma don DH-7788 tai quay', 'webhook', ?)`)
+      .bind(futureIso, futureIso).run();
     const rec = await reconcilePaymentLinkForTransaction(db, {
       id: 9999,
       order_id: null,

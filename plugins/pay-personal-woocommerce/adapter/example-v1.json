@@ -1,0 +1,13 @@
+{
+  "ppwc_version": 1,
+  "id": 901,
+  "source": "webhook",
+  "transaction_type": "credit",
+  "bank_code": "ACB",
+  "account_number": "0012345678",
+  "reference_code": "BANK-123456",
+  "transaction_date": "2026-12-13T08:43:00+07:00",
+  "amount": 150000,
+  "order_id": "PP0000000042123456",
+  "description": "Thanh toan PP0000000042123456"
+}

@@ -114,6 +114,13 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
     expect(pub3Json.data.paid_amount).toBe(200000);
     expect(pub3Json.data.remaining_amount).toBe(0);
 
+    // The masked TPBank account needs a unique saved recipient.
+    const account = await worker.fetch(new Request('http://localhost/api/bank-accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ bank_code: 'TPB', account_number: '99887766', account_holder: 'NGUYEN VAN A' }),
+    }), env);
+    expect(account.status).toBe(201);
     // Link B: 100,000 VND -> customer transfers 150,000 VND -> overpaid!
     const createB = await worker.fetch(
       new Request('http://localhost/api/payment-links', {

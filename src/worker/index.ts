@@ -1,6 +1,9 @@
+import { iphoneAdmin, iphoneIngress } from './iphone-devices';
+import { STAFF_COOKIE, STAFF_TTL_SECONDS, staffAdminRequest, staffRequest } from './staff-accounts';
 import { readPreferences, writePreferences } from './preferences';
 import { enabled } from '../shared/preferences';
 import { importStatement } from './statement';
+import { closeoutRequest } from './closeout';
 import { allowRequest, manageData, readLock } from './data-management';
 import { tagRequest } from './transaction-tags';
 import { passkeyRequest } from './passkeys';
@@ -1111,6 +1114,22 @@ async function handleApiRequest(
   }
 
   // ─── Inbound Gateways (Email HTTP & Webhook HTTP) ────────────────────────
+  if (path === '/api/ingest/iphone') {
+    if (method !== 'POST') return json({ error: 'Chỉ nhận POST.' }, 405, { Allow: 'POST' });
+    if (url.search) return json({ error: 'Không dùng tham số URL.' }, 400);
+    if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return json({ error: 'Cần nội dung JSON.' }, 415);
+    }
+    await ensureSchema(env.DB);
+    const [status, result] = await iphoneIngress(env.DB, request.headers.get('X-PP-Device-Key') || '',
+      () => readJsonBody(request, 24 * 1024));
+    if (status === 401) {
+      const rate = await consumeActionRateLimit(env.DB, 'iphone:bad:' + getClientIp(request), 8, 60);
+      if (!rate.allowed) return json({ error: 'Quá nhiều lần sai khóa.' }, 429);
+    }
+    return json(result, status);
+  }
+
   if (method === 'POST' && path === '/api/ingest/webhook') {
     const rawBody = await readBoundedText(request, MAX_JSON_BYTES);
     const auth = await verifyIngestAuth(request, rawBody, env);
@@ -1122,6 +1141,7 @@ async function handleApiRequest(
     }
 
     const outcome = await ingestWebhookJson({
+      staffIngress: true,
       db: env.DB,
       env,
       rawBody,
@@ -1147,14 +1167,14 @@ async function handleApiRequest(
       } catch {
         return json({ error: 'Payload JSON email không hợp lệ' }, 400);
       }
-      const outcome = await ingestJsonEmail({ db: env.DB, env, body, waitUntil });
+      const outcome = await ingestJsonEmail({ db: env.DB, env, staffIngress: true, body, waitUntil });
       return json({ success: true, ...outcome });
     } else {
       const rawBuffer = await readBoundedBuffer(request, MAX_EMAIL_BYTES);
       const rawText = new TextDecoder().decode(rawBuffer);
       const auth = await verifyIngestAuth(request, rawText, env);
       if (!auth.ok) return json({ error: auth.reason || 'Unauthorized' }, 401);
-      const outcome = await ingestRawMimeEmail({ db: env.DB, env, rawBuffer, waitUntil });
+      const outcome = await ingestRawMimeEmail({ db: env.DB, env, staffIngress: true, rawBuffer, waitUntil });
       return json({ success: true, ...outcome });
     }
   }
@@ -1641,6 +1661,24 @@ async function handleApiRequest(
     );
   }
 
+  // Named cashiers never inherit admin authority or accept a shared link.
+  if (path.startsWith('/api/staff/auth/') || path === '/api/staff/history') {
+    if (env.STAFF_ACCOUNTS_ENABLED !== 'true') return json({ error: 'Cổng cá nhân chưa bật.' }, 404);
+    if (!isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu khác nguồn.' }, 403);
+    if (method === 'POST' && !request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+      return json({ error: 'Yêu cầu JSON.' }, 415);
+    }
+    await ensureSchema(env.DB);
+    const [status, data, cookie] = await staffRequest(env.DB, {
+      path, method, token: readCookie(request, STAFF_COOKIE), ip: getClientIp(request),
+      body: method === 'POST' ? await readJsonBody(request, 8192) : {},
+      before: url.searchParams.get('before'),
+    });
+    return json(data, status, cookie === undefined ? undefined : {
+      'Set-Cookie': `${STAFF_COOKIE}=${cookie}; Path=/api/staff; HttpOnly; SameSite=Strict; Max-Age=${cookie ? STAFF_TTL_SECONDS : 0}${url.protocol === 'https:' ? '; Secure' : ''}`,
+    });
+  }
+
   // ─── Staff / Cashier Read-Only Feed (Hides balance_after & debits) ───────
   if (method === 'GET' && path === '/api/staff/feed') {
     const staff = await verifyStaffToken(request, env, true);
@@ -1922,6 +1960,22 @@ async function handleVisionVerifyReceipt(params: {
   await ensureSchema(env.DB);
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
 
+  if (path === '/api/admin/iphone-devices' || path.startsWith('/api/admin/iphone-devices/')) {
+    if (!isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu khác nguồn.' }, 403);
+    const [status, result] = await iphoneAdmin(env.DB, method, path,
+      method === 'POST' ? await readJsonBody(request, 2048) : {});
+    return json(result, status);
+  }
+
+  if (path.startsWith('/api/admin/staff/')) {
+    if (env.STAFF_ACCOUNTS_ENABLED !== 'true') return json({ error: 'Cổng cá nhân chưa bật.' }, 404);
+    if (!isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu khác nguồn.' }, 403);
+    const [status, data] = await staffAdminRequest(env.DB, {
+      path, method, body: method === 'POST' ? await readJsonBody(request, 8192) : {},
+    });
+    return json(data, status);
+  }
+
   if (path === '/api/preferences') {
     if (method === 'GET') return json(await readPreferences(env.DB));
     if (method !== 'PUT' || !isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu không hợp lệ.' }, 403);
@@ -2150,6 +2204,19 @@ async function handleVisionVerifyReceipt(params: {
   // Dashboard
   if (method === 'GET' && path === '/api/dashboard') {
     return json({ data: await getDashboardSummary(env.DB) });
+  }
+
+  if (method === 'GET' && (path === '/api/closeout' || path === '/api/closeout/export.csv')) {
+    const [status, result] = await closeoutRequest(env.DB, { path, query: url.search });
+    if (typeof result === 'string') {
+      return new Response(result, { headers: {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="closeout.csv"',
+        'Cache-Control': 'no-store',
+      } });
+    }
+    return json(result, status);
   }
 
   // Transactions
@@ -3037,7 +3104,7 @@ async function handleVisionVerifyReceipt(params: {
     if (!contentType.includes('application/json')) {
       const rawBuffer = await readBoundedBuffer(request, MAX_EMAIL_BYTES);
       if (commit) {
-        const outcome = await ingestRawMimeEmail({ db: env.DB, env, rawBuffer, waitUntil });
+        const outcome = await ingestRawMimeEmail({ db: env.DB, env, rawBuffer, waitUntil, origin: 'simulation' });
         return json({ data: outcome });
       }
       // Dry-run parse .eml
@@ -3068,6 +3135,7 @@ async function handleVisionVerifyReceipt(params: {
       if (shouldCommit) {
         const rawStr = JSON.stringify(body.webhook_payload);
         const outcome = await ingestWebhookJson({
+          origin: 'simulation',
           db: env.DB,
           env,
           rawBody: rawStr,
@@ -3172,6 +3240,7 @@ async function handleVisionVerifyReceipt(params: {
 
     if (shouldCommit) {
       const outcome = await ingestJsonEmail({
+        origin: 'simulation',
         db: env.DB,
         env,
         body: {
@@ -3580,6 +3649,7 @@ async function handleVisionVerifyReceipt(params: {
         ? { ...cfg, builtin_fallback_enabled: false, rules: [draftRule] }
         : undefined;
       const outcome = await ingestUniversalPayload({
+        origin: 'simulation',
         db: env.DB,
         env,
         rawBody: JSON.stringify(payloadVal),
@@ -4031,6 +4101,7 @@ const worker = {
         envelopeFrom: message.from,
         envelopeTo: message.to,
         trustedAuthResults: message.headers?.get('authentication-results') || undefined,
+        staffIngress: true,
         isExternalSmtp: true,
         waitUntil: (p) => ctx?.waitUntil(p),
       });

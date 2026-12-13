@@ -1,3 +1,4 @@
+import { observeCounterPayment, type CounterPayment } from '../../shared/counter-payment';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -48,7 +49,8 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
   const [qrAmount, setQrAmount] = useState(100_000);
   const [qrNote, setQrNote] = useState(() => `DH${Math.floor(1000 + Math.random() * 9000)}`);
   const [qrImage, setQrImage] = useState({ payload: '', url: '' });
-  const [matchedPaidTx, setMatchedPaidTx] = useState<TransactionRecord | null>(null);
+  const [counterPayment, setMatchedPaidTx] = useState<CounterPayment>(null);
+  const matchedPaidTx = counterPayment === 'review' ? null : counterPayment;
   const [pushSupported] = useState(() => isWebPushSupported());
   const [pushActive, setPushActive] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -86,17 +88,24 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
     document.title = `Cổng Thu Ngân — ${appTitle}`;
   }, [appTitle]);
 
+  const chosenAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccId) || accounts[0] || null,
+    [accounts, selectedAccId],
+  );
+
+  useEffect(() => {
+    setMatchedPaidTx(null);
+  }, [staffToken, chosenAccount?.bank_code, chosenAccount?.account_number, qrAmount, qrNote]);
+
   const handleStaffRealtimeTx = useCallback(
     (tx: TransactionRecord) => {
       if (tx.transaction_type !== 'credit') return;
       setTransactions((prev) => [tx, ...prev.filter((item) => item.id !== tx.id)].slice(0, 50));
-      notify(`${tx.bank_name}: +${formatVND(tx.amount)}${tx.order_id ? ` (${tx.order_id})` : ''}`, 'ok');
-
-      // Check QR match
-      const cleanNote = qrNote.trim().toLowerCase();
-      const hay = `${tx.order_id || ''} ${tx.description || ''}`.toLowerCase();
-      if ((cleanNote.length >= 3 && hay.includes(cleanNote)) || (qrAmount > 0 && tx.amount === qrAmount)) {
-        setMatchedPaidTx(tx);
+      if (tx.source !== 'email' && tx.source !== 'webhook') return;
+      if (subTab === 'qr' && chosenAccount && chosenAccount.id === selectedAccId) {
+        setMatchedPaidTx(previous => observeCounterPayment(previous, tx, chosenAccount, qrAmount, qrNote));
+      } else if (subTab === 'feed') {
+        notify(`${tx.bank_name}: +${formatVND(tx.amount)}${tx.order_id ? ` (${tx.order_id})` : ''}`, 'ok');
       }
 
       if (!speakerActive) return;
@@ -109,7 +118,7 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
         playTingTingSound(0.9);
       }
     },
-    [speakerActive, voiceEnabled, chimeEnabled, qrNote, qrAmount, notify, staffToken],
+    [speakerActive, voiceEnabled, chimeEnabled, qrNote, qrAmount, notify, staffToken, subTab, chosenAccount, selectedAccId],
   );
 
   const { status: realtimeStatus } = useRealtimeTransactions(!error, handleStaffRealtimeTx, staffToken);
@@ -161,10 +170,6 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
     }
   };
 
-  const chosenAccount = useMemo(
-    () => accounts.find((a) => a.id === selectedAccId) || accounts[0] || null,
-    [accounts, selectedAccId],
-  );
 
   const qrPayload = useMemo(() => {
     if (!chosenAccount) return '';
@@ -449,9 +454,10 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
                   <div className="kiosk-paid-icon">
                     <CheckCircle2 size={42} aria-hidden="true" />
                   </div>
-                  <div className="kiosk-paid-title">KHÁCH ĐÃ CHUYỂN KHOẢN THÀNH CÔNG</div>
+                  <div className="kiosk-paid-title">THÔNG BÁO KHỚP VỚI MÃ QR</div>
                   <div className="kiosk-paid-amount mono">+{formatVND(matchedPaidTx.amount)}</div>
                   <div className="kiosk-paid-words">{amountToVietnameseWords(matchedPaidTx.amount)}</div>
+                  <div>Kiểm tra ứng dụng ngân hàng trước khi giao hàng.</div>
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -476,6 +482,11 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
                       </div>
                       <div className="kiosk-amount-num mono">
                         {qrAmount > 0 ? formatVND(qrAmount) : 'Khách tự nhập tiền'}
+                      </div>
+                      <div className="kiosk-wait-foot" role="status">
+                        {counterPayment === 'review'
+                          ? 'Cần đối chiếu từng khoản chuyển trong ứng dụng ngân hàng.'
+                          : 'Dùng mã riêng cho từng đơn. Nếu trả nhiều lần, hãy kiểm tra thủ công.'}
                       </div>
                       <div className="kiosk-meta-grid">
                         <div className="kiosk-meta-item">

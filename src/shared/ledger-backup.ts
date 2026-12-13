@@ -12,6 +12,7 @@ export const tables = {
   debt_payments: 'id,debt_id,amount,paid_at,note,linked_transaction_id,auto_transaction,request_id,created_at',
   payment_links:
     'id,slug,order_code,title,customer_name,expected_amount,paid_amount,discount,items_json,status,bank_code,bank_bin,bank_name,account_number,account_holder,matched_tx_id,expires_at,paid_at,created_at,updated_at',
+  payment_allocations: 'transaction_id,payment_link_id,amount,created_at',
 };
 export const order = Object.keys(tables) as (keyof typeof tables)[];
 export type Row = Record<string, string | number | null>;
@@ -34,6 +35,7 @@ export const tableNames: Record<keyof Snapshot, string> = {
   debts: 'Khoản vay nợ',
   debt_payments: 'Lần thanh toán',
   payment_links: 'Link thu tiền',
+  payment_allocations: 'Khoản thu theo đơn',
 };
 export type FullBackupPayload = {
   format: 'pay-personal-backup';
@@ -79,7 +81,10 @@ export function resetSelection(before: Snapshot, groups: ResetGroup[]): Snapshot
     result.transaction_tags = [];
     result.transaction_tag_links = [];
   }
-  if (groups.includes('links')) result.payment_links = [];
+  if (groups.includes('links')) {
+    result.payment_allocations = [];
+    result.payment_links = [];
+  }
   if (groups.includes('debts')) {
     const generated = new Set(
       [...before.debts, ...before.debt_payments]
@@ -101,7 +106,8 @@ export function resetSelection(before: Snapshot, groups: ResetGroup[]): Snapshot
     result.transaction_tag_links = [];
   }
   const ids = new Set(result.transactions.map((tx) => tx.id));
-  if (result.payment_links.some((link) => link.matched_tx_id != null && !ids.has(link.matched_tx_id))) {
+  if (result.payment_links.some((link) => link.matched_tx_id != null && !ids.has(link.matched_tx_id)) ||
+      result.payment_allocations.some((a) => !ids.has(a.transaction_id))) {
     throw Error('Có giao dịch gắn đơn hàng. Chọn thêm nhóm link thu tiền hoặc giữ lại giao dịch.');
   }
   return result;

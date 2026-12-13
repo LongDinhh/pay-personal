@@ -100,12 +100,51 @@ async function maybeRefineWithAi(params: {
 
 const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const STORED_PAYLOAD_LIMIT = 16000;
+// Keep masked markers intact: sharing the last four digits does not identify
+// an account. The caller resolves unambiguous saved masks and aliases first.
 const CLEAN_ACC_SQL =
-  "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(COALESCE(account_number, '')), ' ', ''), '-', ''), '.', ''), '*', ''), 'X', '')";
+  "REPLACE(REPLACE(REPLACE(REPLACE(UPPER(COALESCE(account_number, '')), ' ', ''), CHAR(160), ''), '-', ''), '.', '')";
+const REF_SQL = "UPPER(TRIM(COALESCE(reference_code, '')))";
 
-function extractAccountTail4(raw: string | null | undefined): string | null {
-  const digits = String(raw || '').replace(/\D+/g, '');
-  return digits.length >= 4 ? digits.slice(-4) : null;
+function referenceEventKey(parsed: ParsedTransactionResult): string {
+  const ref = parsed.reference_code?.trim().toUpperCase();
+  return ref ? `ref:${parsed.bank_code}:${normalizeAccountNumber(parsed.account_number)}:${parsed.transaction_type}:${ref}` : '';
+}
+
+type DuplicatePredicate = {
+  reason: 'reference_code' | 'order_window_10m';
+  sql: string;
+  values: (string | number)[];
+};
+
+// Preview and the atomic INSERT must agree. An order and amount are only a
+// fallback when we lack a bank reference on at least one side.
+function duplicateChecks(parsed: ParsedTransactionResult, channel: string): DuplicatePredicate[] {
+  const checks: DuplicatePredicate[] = [];
+  const reference = (parsed.reference_code || '').trim().toUpperCase();
+  const strong = reference.length >= 4;
+  const isolated = ['manual', 'debt', 'cash', 'simulation', 'import'].includes(channel.toLowerCase());
+  const scope = isolated
+    ? 'LOWER(source) = ?'
+    : "LOWER(source) NOT IN ('manual','debt','cash','simulation','import')";
+  const common = `bank_code = ? AND transaction_type = ? AND ${CLEAN_ACC_SQL} = ? AND ${scope}`;
+  const values = [parsed.bank_code, parsed.transaction_type, normalizeAccountNumber(parsed.account_number).toUpperCase()];
+  if (isolated) values.push(channel.toLowerCase());
+  if (strong) {
+    checks.push({
+      reason: 'reference_code',
+      sql: `${common} AND ${REF_SQL} = ?`,
+      values: [...values, reference],
+    });
+  }
+  if (parsed.order_id) {
+    checks.push({
+      reason: 'order_window_10m',
+      sql: `${common} AND amount = ? AND order_id = ? AND created_at >= ?${strong ? ' AND LENGTH(' + REF_SQL + ') < 4' : ''}`,
+      values: [...values, Math.round(parsed.amount), parsed.order_id, new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString()],
+    });
+  }
+  return checks;
 }
 
 async function saveInboundEmailSnapshot(
@@ -229,40 +268,14 @@ export async function previewDuplicateTransaction(params: {
     };
   }
 
-  const roundedAmount = Math.round(parsed.amount);
-  const cleanRef = (parsed.reference_code || '').trim();
-  const accTail4 = extractAccountTail4(parsed.account_number);
-  if (cleanRef.length >= 4) {
-    const refDupSql = accTail4
-      ? `SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) AND (LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?) LIMIT 1`
-      : "SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) LIMIT 1";
-    const refDupBinds = accTail4
-      ? [parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef, accTail4]
-      : [parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef];
-    const refDup = await db.prepare(refDupSql).bind(...refDupBinds).first<{ id: number }>();
-    if (refDup) {
+  for (const check of duplicateChecks(parsed, channel)) {
+    const match = await db.prepare(`SELECT id FROM transactions WHERE ${check.sql} LIMIT 1`)
+      .bind(...check.values).first<{ id: number }>();
+    if (match) {
       return {
         would_be_duplicate: true,
-        reason: 'reference_code',
-        matched_transaction_id: Number(refDup.id),
-        derived_event_key: derivedKey,
-      };
-    }
-  }
-
-  if (parsed.order_id) {
-    const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
-    const orderDup = await db
-      .prepare(
-        'SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-      )
-      .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
-      .first<{ id: number }>();
-    if (orderDup) {
-      return {
-        would_be_duplicate: true,
-        reason: 'order_window_10m',
-        matched_transaction_id: Number(orderDup.id),
+        reason: check.reason,
+        matched_transaction_id: Number(match.id),
         derived_event_key: derivedKey,
       };
     }
@@ -289,6 +302,8 @@ async function resolveSavedAccount(db: D1Database, parsed: ParsedTransactionResu
 }
 
 async function commitParsedTransaction(params: {
+  bankInput?: Record<string, unknown>;
+  staffIngress?: true;
   db: D1Database;
   env: Env;
   channel: InboundChannel | string;
@@ -394,35 +409,8 @@ async function commitParsedTransaction(params: {
     };
   }
 
-  // Layer 2 Dedupe:
-  //   (a) strong reference_code match across channels (bank_code, transaction_type, amount, reference_code)
-  //   (b) 10-minute window on (bank_code, transaction_type, amount, order_id) when order_id exists
-  const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
+  const checks = duplicateChecks(parsed, channel);
   const roundedAmount = Math.round(parsed.amount);
-  const cleanRef = (parsed.reference_code || '').trim();
-  const hasStrongRef = cleanRef.length >= 4;
-  const accTail4 = extractAccountTail4(parsed.account_number);
-
-  const findRefDup = async () => {
-    if (!hasStrongRef) return null;
-    const sql = accTail4
-      ? `SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) AND (LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?) LIMIT 1`
-      : "SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) LIMIT 1";
-    const binds = accTail4
-      ? [parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef, accTail4]
-      : [parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef];
-    return db.prepare(sql).bind(...binds).first<Record<string, unknown>>();
-  };
-
-  const findWindowDup = async () =>
-    parsed.order_id
-      ? db
-          .prepare(
-            'SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-          )
-          .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
-          .first<Record<string, unknown>>()
-      : null;
 
   const markDuplicate = async (dupRow: Record<string, unknown>, reason: string, message: string): Promise<IngestOutcome> => {
     const dupTx = mapTransactionRow(dupRow);
@@ -450,123 +438,62 @@ async function commitParsedTransaction(params: {
     return nowIso;
   })();
 
-  const notExistsClauses: string[] = [];
-  const notExistsBinds: unknown[] = [];
-  if (hasStrongRef) {
-    if (accTail4) {
-      notExistsClauses.push(
-        `NOT EXISTS (
-          SELECT 1 FROM transactions
-          WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?)
-            AND (LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)
-        )`,
-      );
-      notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef, accTail4);
-    } else {
-      notExistsClauses.push(
-        `NOT EXISTS (
-          SELECT 1 FROM transactions
-          WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?)
-        )`,
-      );
-      notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef);
-    }
-  }
-  if (parsed.order_id) {
-    notExistsClauses.push(
-      `NOT EXISTS (
-        SELECT 1 FROM transactions
-        WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ?
-      )`,
-    );
-    notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso);
-  }
-
+  const guard = checks.map((check) => `NOT EXISTS (SELECT 1 FROM transactions WHERE ${check.sql})`).join(' AND ');
   const hidden = Number(shouldAutoExcludeFromReport(parsed, settings.report_exclude_rules));
-  const txInsert =
-    notExistsClauses.length > 0
-      ? await db
-          .prepare(
-            `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
-              sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, raw_data, created_at
-            )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
-            WHERE ${notExistsClauses.join(' AND ')}`,
-          )
-          .bind(
-            parsed.order_id,
-            parsed.reference_code,
-            roundedAmount,
-            parsed.bank_code,
-            parsed.bank_name,
-            parsed.account_number,
-            parsed.sender_name,
-            parsed.transaction_type,
-            txDateIso,
-            parsed.description,
-            parsed.balance_after,
-            channel,
-            hidden,
-            rawData.slice(0, STORED_PAYLOAD_LIMIT),
-            nowIso,
-            ...notExistsBinds,
-          )
-          .run()
-      : await db
-          .prepare(
-            `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
-              sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, raw_data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-          )
-          .bind(
-            parsed.order_id,
-            parsed.reference_code,
-            roundedAmount,
-            parsed.bank_code,
-            parsed.bank_name,
-            parsed.account_number,
-            parsed.sender_name,
-            parsed.transaction_type,
-            txDateIso,
-            parsed.description,
-            parsed.balance_after,
-            channel,
-            hidden,
-            rawData.slice(0, STORED_PAYLOAD_LIMIT),
-            nowIso,
-          )
-          .run();
+  const txInsert = await db.prepare(
+    `INSERT INTO transactions (
+      order_id, reference_code, amount, bank_code, bank_name, account_number,
+      sender_name, transaction_type, transaction_date, description, balance_after,
+      source, webhook_status, exclude_from_report, raw_data, created_at
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
+    ${guard ? 'WHERE ' + guard : ''}`,
+  ).bind(
+    parsed.order_id, parsed.reference_code, roundedAmount, parsed.bank_code, parsed.bank_name, parsed.account_number,
+    parsed.sender_name, parsed.transaction_type, txDateIso, parsed.description, parsed.balance_after,
+    channel, hidden, rawData.slice(0, STORED_PAYLOAD_LIMIT), nowIso,
+    ...checks.flatMap((check) => check.values),
+  ).run();
 
-  if (notExistsClauses.length > 0 && Number(txInsert.meta.changes || 0) === 0) {
-    const refDup = await findRefDup();
-    if (refDup) {
-      return markDuplicate(
-        refDup,
-        'Trùng mã tham chiếu giao dịch (reference_code)',
-        'Giao dịch trùng mã tham chiếu ngân hàng',
-      );
+  if (Number(txInsert.meta.changes || 0) === 0) {
+    for (const check of checks) {
+      const duplicate = await db.prepare(`SELECT * FROM transactions WHERE ${check.sql} LIMIT 1`)
+        .bind(...check.values).first<Record<string, unknown>>();
+      if (duplicate) {
+        return check.reason === 'reference_code'
+          ? markDuplicate(duplicate, 'Trùng mã tham chiếu giao dịch (reference_code)', 'Giao dịch trùng mã tham chiếu ngân hàng')
+          : markDuplicate(duplicate, 'Trùng giao dịch trong cửa sổ 10 phút', 'Giao dịch trùng lặp trong cửa sổ 10 phút');
+      }
     }
-    const winDup = await findWindowDup();
-    if (winDup) {
-      return markDuplicate(
-        winDup,
-        'Trùng giao dịch trong cửa sổ 10 phút',
-        'Giao dịch trùng lặp trong cửa sổ 10 phút',
-      );
-    }
+    // A concurrent edit/delete may have removed the match. Never fall back to
+    // last_row_id of an unrelated insert when the guarded write did nothing.
+    throw new Error('Không còn giao dịch đối chiếu sau khi kiểm tra trùng');
   }
 
   invalidateDashboardCache(db);
   const txId = Number(txInsert.meta.last_row_id);
+  // Only authenticated bank ingress may attest a fresh row. An alias or a masked
+  // suffix resolved by the general parser is not full-number evidence here.
+  const proof = params.staffIngress && env.STAFF_ACCOUNTS_ENABLED === 'true'
+    && parsed.transaction_type === 'credit' && /^\d{7,}$/.test(params.parsed.account_number ?? '')
+    && parsed.account_number === params.parsed.account_number
+    && parsed.bank_code !== 'OTHER' && parsed.bank_code !== 'CASH'
+    ? [db.prepare(`INSERT INTO staff_credit_proofs
+        (transaction_id,event_id,account_id,bank_code,account_number,amount,booked_at,received_at)
+      SELECT t.id, e.id, b.id, b.bank_code, b.account_number, t.amount, t.transaction_date, e.received_at
+      FROM transactions t JOIN inbound_events e ON e.transaction_id=t.id
+      JOIN bank_accounts b ON b.bank_code=t.bank_code AND b.account_number=t.account_number
+      WHERE t.id=? AND e.id=? AND e.status='processed' AND e.channel=t.source
+        AND t.source IN ('email','webhook') AND t.transaction_type='credit' AND t.amount>0
+        AND NOT EXISTS (SELECT 1 FROM bank_accounts other WHERE other.bank_code=b.bank_code
+          AND other.account_number=b.account_number AND other.id<>b.id)`).bind(txId, eventRowId)]
+    : [];
   const [, createdTxRes] = await db.batch([
     db
       .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, processed_at = ? WHERE id = ?")
       .bind(txId, nowIso, eventRowId),
     db.prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`).bind(txId),
+    ...proof,
   ]);
 
   const createdRow = createdTxRes.results[0] as Record<string, unknown> | undefined;
@@ -578,7 +505,7 @@ async function commitParsedTransaction(params: {
       return null;
     });
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
-    const dispatchAndSchedule = dispatchWebhooksForTransaction(db, createdTx, settings, allowLocal).then(
+    const dispatchAndSchedule = dispatchWebhooksForTransaction(db, createdTx, settings, allowLocal, params.bankInput).then(
       async (deliveryIds) => {
         if (deliveryIds.length > 0) {
           await syncRealtimeAlarmFromDb(env);
@@ -705,6 +632,7 @@ function isMimeSenderAligned(mimeDomain: string, envDomain: string, authHeader: 
 }
 
 export async function ingestRawMimeEmail(params: {
+  staffIngress?: true;
   db: D1Database;
   env: Env;
   rawBuffer: ArrayBuffer | Uint8Array;
@@ -713,6 +641,7 @@ export async function ingestRawMimeEmail(params: {
   trustedAuthResults?: string;
   isExternalSmtp?: boolean;
   waitUntil?: (promise: Promise<unknown>) => void;
+  origin?: 'manual' | 'simulation';
 }): Promise<IngestOutcome> {
   const { db, env, rawBuffer, envelopeFrom, envelopeTo, trustedAuthResults, waitUntil } = params;
   await ensureSchema(db);
@@ -910,9 +839,10 @@ export async function ingestRawMimeEmail(params: {
   }
 
   return commitParsedTransaction({
+    staffIngress: params.staffIngress,
     db,
     env,
-    channel: 'email',
+    channel: params.origin || 'email',
     externalEventId,
     sender: fromAddr,
     recipient: toAddr,
@@ -932,6 +862,7 @@ export async function ingestRawMimeEmail(params: {
 }
 
 export async function ingestJsonEmail(params: {
+  staffIngress?: true;
   db: D1Database;
   env: Env;
   body: {
@@ -943,6 +874,7 @@ export async function ingestJsonEmail(params: {
     message_id?: string;
   };
   waitUntil?: (promise: Promise<unknown>) => void;
+  origin?: 'manual' | 'simulation';
 }): Promise<IngestOutcome> {
   const { db, env, body, waitUntil } = params;
   await ensureSchema(db);
@@ -1058,9 +990,10 @@ export async function ingestJsonEmail(params: {
   }
 
   return commitParsedTransaction({
+    staffIngress: params.staffIngress,
     db,
     env,
-    channel: 'email',
+    channel: params.origin || 'email',
     externalEventId: body.message_id || '',
     sender: fromAddr,
     recipient: toAddr,
@@ -1267,7 +1200,7 @@ export function parseWebhookPayload(
     const signChar = direction === 'debit' ? '-' : '+';
     return {
       parsed,
-      eventKey: String(em.message_id || t.transaction_id || body.event_id || ''),
+      eventKey: String(em.message_id || body.event_id || referenceEventKey(parsed)),
       sender: String(em.from || parsed.bank_name),
       recipient: em.to ? String(em.to) : null,
       subject: em.subject ? String(em.subject) : null,
@@ -1307,11 +1240,7 @@ export function parseWebhookPayload(
       raw_fields: {},
     };
 
-    const eventKey = body.id
-      ? `sepay:${body.id}`
-      : body.referenceCode
-        ? `ref:${body.referenceCode}`
-        : '';
+    const eventKey = body.id ? `sepay:${body.id}` : String(body.event_id || referenceEventKey(parsed));
 
     return {
       parsed,
@@ -1378,7 +1307,7 @@ export function parseWebhookPayload(
 
     return {
       parsed,
-      eventKey: String(body.event_id || body.reference_code || body.transaction_id || ''),
+      eventKey: String(body.event_id || referenceEventKey(parsed)),
       sender,
       recipient: null,
       subject: titleHint || null,
@@ -1406,11 +1335,13 @@ export function parseWebhookPayload(
 }
 
 export async function ingestWebhookJson(params: {
+  staffIngress?: true;
   db: D1Database;
   env: Env;
   rawBody: string;
   body: Record<string, unknown>;
   waitUntil?: (promise: Promise<unknown>) => void;
+  origin?: 'manual' | 'simulation';
 }): Promise<IngestOutcome> {
   const { db, env, rawBody, waitUntil } = params;
   const body = unwrapNestedNotificationJson(params.body);
@@ -1498,9 +1429,10 @@ export async function ingestWebhookJson(params: {
           }
         }
         const itemOutcome = await commitParsedTransaction({
+          staffIngress: params.staffIngress,
           db,
           env,
-          channel: 'webhook',
+          channel: params.origin || 'webhook',
           externalEventId: baseEventId ? `${baseEventId}:${i}` : '',
           sender: segParsed.bank_code !== 'OTHER' ? segParsed.bank_name : sender,
           recipient: null,
@@ -1580,9 +1512,13 @@ export async function ingestWebhookJson(params: {
   }
 
   const singleOutcome = await commitParsedTransaction({
+    // Only the authenticated webhook route may attest the original fields.
+    // Never persist this capability on a mutable transaction or a delivery retry.
+    bankInput: params.staffIngress && !params.origin && parsed === initialParsed ? params.body : undefined,
+    staffIngress: params.staffIngress,
     db,
     env,
-    channel: 'webhook',
+    channel: params.origin || 'webhook',
     externalEventId: eventKey,
     sender,
     recipient,
@@ -1938,6 +1874,7 @@ export async function ingestUniversalPayload(params: {
   overrideConfig?: UniversalParserConfig | null;
   aiMode?: AiTestMode;
   waitUntil?: (promise: Promise<unknown>) => void;
+  origin?: 'manual' | 'simulation';
 }): Promise<IngestOutcome & { universal: UniversalParserEngineResult; stages: NotificationPipelineStages }> {
   await ensureSchema(params.db);
   const settings = await getSettings(params.db, params.env);
@@ -1960,7 +1897,7 @@ export async function ingestUniversalPayload(params: {
     overridePrefixes: effectivePrefixes,
   });
 
-  const channel = sanitizeSourceName(evalRes.envelope.source);
+  const channel = params.origin || sanitizeSourceName(evalRes.envelope.source);
   const eventKey = (params.externalEventId || '').trim() || evalRes.envelope.externalEventId;
   const outcome = await commitParsedTransaction({
     db: params.db,

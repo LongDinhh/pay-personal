@@ -190,10 +190,37 @@ export function buildSepayPayload(tx: TransactionRecord, matchedCode?: string | 
   };
 }
 
+// The regular parser accepts several loose dialects. For money-moving consumers
+// take evidence only from the original, explicit fields on a fresh bank ingress.
+// Never infer direction, time, an account from a mask, or a reference from an ID.
+function bankFields(tx: TransactionRecord, input?: Record<string, unknown>) {
+  const allowed = ['event_id', 'source', 'bank_code', 'account_number', 'reference_code',
+    'transaction_type', 'transaction_date', 'amount', 'order_id', 'description', 'currency'];
+  const ok = input && Object.keys(input).every(k => allowed.includes(k))
+    && (input.source === undefined || input.source === 'webhook') && tx.source === 'webhook'
+    && input.transaction_type === 'credit' && tx.transaction_type === 'credit'
+    && (input.currency === undefined || input.currency === 'VND')
+    && Number.isSafeInteger(input.amount) && input.amount === tx.amount && tx.amount > 0
+    && input.bank_code === tx.bank_code && input.account_number === tx.account_number
+    && /^\d{6,19}$/.test(tx.account_number || '')
+    && typeof input.description === 'string' && input.description === tx.description
+    && (input.order_id === undefined || typeof input.order_id === 'string' && input.order_id === tx.order_id)
+    && typeof input.transaction_date === 'string'
+    && Date.parse(input.transaction_date) === Date.parse(tx.transaction_date);
+  return {
+    source: ok ? 'webhook' : tx.source === 'simulation' ? 'simulation' : 'unverified',
+    bank_reference: ok && typeof input.reference_code === 'string' && input.reference_code === tx.reference_code
+      ? input.reference_code : '',
+    bank_timestamp: ok ? String(input.transaction_date) : '',
+    bank_order_id: ok && typeof input.order_id === 'string' ? input.order_id : '',
+  };
+}
+
 export function buildWebhookPayload(
   rule: WebhookRule,
   tx: TransactionRecord,
   matchedCode?: string | null,
+  bankInput?: Record<string, unknown>,
 ): string {
   if (rule.payload_format === 'sepay') {
     return JSON.stringify(buildSepayPayload(tx, matchedCode));
@@ -202,6 +229,7 @@ export function buildWebhookPayload(
   const code = matchedCode?.trim() || tx.order_id || null;
   if (rule.payload_format === 'custom' && rule.custom_template?.trim()) {
     const vars: Record<string, string | number> = {
+      ...bankFields(tx, bankInput),
       id: tx.id,
       order_id: code || '',
       amount: Math.round(Number(tx.amount)),
@@ -595,6 +623,7 @@ export async function dispatchWebhooksForTransaction(
   tx: TransactionRecord,
   settings: AppSettings,
   allowLocal = false,
+  bankInput?: Record<string, unknown>,
 ): Promise<number[]> {
   const telegramPromise =
     settings.telegram_enabled && settings.telegram_bot_token && settings.telegram_chat_id
@@ -612,7 +641,17 @@ export async function dispatchWebhooksForTransaction(
     for (const rule of rules) {
       const { matches, matchedCode } = matchWebhookRule(rule, tx);
       if (!matches) continue;
-      const payloadJson = buildWebhookPayload(rule, tx, matchedCode);
+      // General filters accept partial accounts and bank aliases. Never allow
+      // those to route an unrelated account's details to the WooCommerce site.
+      if (rule.payload_format === 'custom' && rule.custom_template?.includes('"ppwc_version"')) {
+        if (!bankInput || tx.source !== 'webhook' || tx.transaction_type !== 'credit'
+          || rule.auth_type !== 'hmac' || (rule.secret_key?.trim().length || 0) < 32
+          || rule.http_method !== 'POST' || !rule.url.startsWith('https://')
+          || rule.filter_banks.length !== 1 || rule.filter_banks[0] !== tx.bank_code
+          || !rule.filter_account || rule.filter_account !== tx.account_number
+          || bankInput.account_number !== tx.account_number || bankInput.bank_code !== tx.bank_code) continue;
+      }
+      const payloadJson = buildWebhookPayload(rule, tx, matchedCode, bankInput);
       insertStmts.push(
         db
           .prepare(
@@ -746,7 +785,7 @@ export async function sendTestWebhook(
     transaction_date: new Date().toISOString(),
     description: overrides.description ?? `${rule.code_prefixes[0] || 'DH'}1024 thanh toan don hang test`,
     balance_after: 12500000,
-    source: 'webhook',
+    source: 'simulation',
     webhook_status: 'pending',
     raw_data: null,
     created_at: new Date().toISOString(),

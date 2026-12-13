@@ -1081,6 +1081,9 @@ describe('Universal Notification Parser HTTP API & Pipeline Integration', () => 
     expect(acc2Res.status).toBe('processed');
     expect(acc2Res.duplicate).toBe(false);
 
+    // The masked account must resolve uniquely, never just by comparing two suffixes.
+    await db.prepare(`INSERT INTO bank_accounts (bank_code, bank_bin, bank_name, account_number, account_holder)
+      VALUES ('TPB', '970423', 'TPBank', '69238681111', 'DEMO')`).run();
     // Same account (masked tail *1111) across another channel MUST still deduplicate cleanly
     const sameAccCrossChannel = await ingestUniversalPayload({
       db,

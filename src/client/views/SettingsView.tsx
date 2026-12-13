@@ -1,3 +1,4 @@
+import { NamedStaffPanel } from '../components/NamedStaffPanel';
 import { PreferencesContext, PreferencesPanel } from '../components/PreferencesPanel';
 import { enabled } from '../../shared/preferences';
 import { DataPanel, DomainPanel } from '../components/DataPanel';
@@ -1695,6 +1696,8 @@ export function SettingsView({
           </div>
         </section>
       )}
+
+      {subTab === 'security' && <NamedStaffPanel accounts={accounts} />}
 
       {/* Centralized D1 Settings Form */}
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>

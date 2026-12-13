@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Pay Personal · Nhận tin từ iPhone</title>
+  <style>
+    body{margin:0 auto;padding:28px 22px 48px;max-width:620px;background:#f6f7f2;color:#18332e;font:17px/1.55 system-ui,sans-serif}
+    h1{font-size:1.8rem;line-height:1.18;margin:10px 0}h2{font-size:1.12rem;margin:0 0 10px}
+    small{letter-spacing:.09em;font-weight:700;color:#126652}
+    section{background:white;padding:18px;border:1px solid #d6e4dd;border-radius:16px;margin:18px 0}
+    code{font-size:.94em;color:#074f42;overflow-wrap:anywhere}p{margin:8px 0}li{margin:7px 0}ul{padding-left:1.25em}
+  </style>
+</head>
+<body>
+  <small>PAY PERSONAL · IPHONE</small>
+  <h1>Gửi tin báo tiền vào</h1>
+  <p>Trang này chỉ hướng dẫn. Không nhập khóa tại đây. Tin từ điện thoại chưa phải bằng chứng ngân hàng và không tự thanh toán đơn.</p>
+  <section>
+    <h2>1. Chuẩn bị riêng cho từng máy</h2>
+    <p>Trong Pay Personal, mở Kết nối nhận tin báo tiền → iPhone. Đặt tên, chọn một tài khoản đã lưu, tạo và chép khóa riêng. Không dùng khóa API chung.</p>
+    <p>Không chụp ảnh, chia sẻ hoặc đồng bộ Phím tắt chứa khóa sang máy khác. Nếu mất khóa, thu hồi rồi cấp mới.</p>
+  </section>
+  <section>
+    <h2>2. Tạo Phím tắt gửi một tin</h2>
+    <p>Chỉ chọn văn bản thông báo tiền vào mà bạn được phép xử lý. Nếu iOS không cung cấp văn bản tự động, chọn hoặc dán thủ công. Không chuyển tiếp toàn bộ hộp tin hoặc OTP.</p>
+    <ul>
+      <li>Tạo một UUID mới cho mỗi tin. Khi thử lại phải dùng đúng UUID ban đầu và cùng nội dung.</li>
+      <li>Thêm “Lấy nội dung của URL”, chọn <b>POST</b>. Chép URL HTTPS từ ô “URL nhận tin iPhone” trong Pay Personal. URL phải kết thúc bằng <code>/api/ingest/iphone</code>.</li>
+      <li>Tiêu đề <code>X-PP-Device-Key</code>: dán khóa riêng của máy. Không đặt khóa trong URL hay nội dung.</li>
+      <li>Yêu cầu nội dung → <b>JSON</b>. Hai trường văn bản: <code>event_id</code> là UUID vừa tạo, <code>message</code> là một tin tiền vào có ngân hàng và đầy đủ số tài khoản.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>3. Kiểm tra trong Pay Personal</h2>
+    <p>Bấm Làm mới trong mục iPhone. <code>review</code>: đã nhận để đối chiếu. <code>duplicate</code>: máy gửi lại hoặc trùng tham chiếu, không thêm dòng mới.</p>
+    <p>401: kiểm tra khóa. 409: mã có dữ liệu mâu thuẫn. 422: cần đúng một tin tiền vào có đầy đủ số tài khoản đã chọn. 429: đợi rồi thử lại, không đổi mã.</p>
+    <p>Đối chiếu với sao kê gốc trước khi giao hàng. Thu hồi khóa trên màn hình quản trị khi đổi hoặc mất điện thoại.</p>
+  </section>
+</body>
+</html>

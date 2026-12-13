@@ -1,3 +1,6 @@
+import { IPHONE_SCHEMA } from './iphone-schema';
+import { STAFF_SCHEMA } from './staff-schema';
+import { paymentAllocationSchema } from './payment-allocation-schema';
 import { DEFAULT_AI_MODEL } from '../shared/ai-model';
 import { normalizeReportExcludeRules } from '../shared/report-exclude';
 import type {
@@ -244,6 +247,7 @@ const BOOTSTRAP_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_payment_links_order_code ON payment_links(order_code)`,
   `CREATE INDEX IF NOT EXISTS idx_payment_links_status ON payment_links(status)`,
+  ...paymentAllocationSchema,
   `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
     client_id TEXT PRIMARY KEY,
     client_secret_hash TEXT,
@@ -282,6 +286,8 @@ const BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_active ON mcp_oauth_tokens(revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_client_active ON mcp_oauth_tokens(client_id, revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_prev_rt ON mcp_oauth_tokens(previous_refresh_token_hash) WHERE previous_refresh_token_hash IS NOT NULL`,
+  ...STAFF_SCHEMA,
+  ...IPHONE_SCHEMA,
   `CREATE TABLE IF NOT EXISTS admin_passkeys (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   rp_id TEXT NOT NULL,
@@ -1909,6 +1915,7 @@ export async function updateTransaction(
 
   let nextAccount = normalizeNullableStringPatch(patch.account_number, existing.account_number, 60);
   if (patch.account_number !== undefined && nextAccount) {
+    nextAccount = normalizeAccountNumber(nextAccount);
     const matched = matchSavedBankAccount(nextBankCode, nextAccount, await readBankAccounts(db));
     if (matched) {
       nextBankCode = matched.bank_code;
@@ -1950,7 +1957,28 @@ export async function updateTransaction(
     nextBalance !== existing.balance_after ||
     nextDate !== existing.transaction_date;
 
-  await db
+  // D1 evaluates this predicate inside the same batch as the change. Reject
+  // stale edits instead of overwriting another cashier's amount/account.
+  const guard = db.prepare(`SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM transactions WHERE id=? AND amount=? AND transaction_type=?
+      AND bank_code=? AND bank_name=? AND NULLIF(account_number,'') IS ? AND NULLIF(order_id,'') IS ?
+      AND NULLIF(reference_code,'') IS ? AND NULLIF(sender_name,'') IS ? AND NULLIF(description,'') IS ? AND balance_after IS ?
+      AND transaction_date=? AND source=? AND created_at=?
+    ) THEN 1 ELSE json('stale_transaction') END AS verified`)
+    .bind(id, existing.amount, existing.transaction_type, existing.bank_code, existing.bank_name,
+      existing.account_number, existing.order_id, existing.reference_code, existing.sender_name,
+      existing.description, existing.balance_after, existing.transaction_date, existing.source, existing.created_at);
+  const writeBatch = async (writes: D1PreparedStatement[]) => {
+    try {
+      await db.batch([guard, ...writes]);
+    } catch (error) {
+      if (/malformed JSON/i.test(String(error))) {
+        throw new TransactionValidationError('Giao dịch đã thay đổi. Tải lại trước khi chỉnh sửa.');
+      }
+      throw error;
+    }
+  };
+  const write = db
     .prepare(
       `UPDATE transactions
        SET amount = ?, transaction_type = ?, bank_code = ?, bank_name = ?, account_number = ?,
@@ -1972,11 +2000,7 @@ export async function updateTransaction(
       nextDate,
       typeof patch.exclude_from_report === 'boolean' ? Number(patch.exclude_from_report) : null,
       id,
-    )
-    .run();
-
-  invalidateDashboardCache(db);
-  const updatedLinks: PaymentLinkRecord[] = [];
+    );
   const nextTx: TransactionRecord = {
     ...existing,
     exclude_from_report: typeof patch.exclude_from_report === 'boolean' ? patch.exclude_from_report : existing.exclude_from_report,
@@ -1993,71 +2017,47 @@ export async function updateTransaction(
     transaction_date: nextDate,
   };
 
-  const prevLinkRow = await db
-    .prepare("SELECT * FROM payment_links WHERE matched_tx_id = ? AND status != 'cancelled' LIMIT 1")
-    .bind(id)
-    .first<Record<string, unknown>>();
-  const nowIso = new Date().toISOString();
-
-  if (prevLinkRow) {
-    const prevLink = mapPaymentLinkRow(prevLinkRow);
-    const oldContrib = existing.transaction_type === 'credit' ? Math.max(0, existing.amount) : 0;
-    const stillMatches =
-      nextTx.transaction_type === 'credit' &&
-      (!nextTx.order_id || nextTx.order_id.toUpperCase() === prevLink.order_code.toUpperCase());
-    const nextPaid = Math.max(0, prevLink.paid_amount - oldContrib + (stillMatches ? nextTx.amount : 0));
-
-    let nextStatus: PaymentLinkStatus;
-    if (nextPaid <= 0) {
-      nextStatus = prevLink.expires_at && prevLink.expires_at <= nowIso ? 'expired' : 'pending';
-    } else if (prevLink.expected_amount <= 0) {
-      nextStatus = 'paid';
-    } else if (nextPaid < prevLink.expected_amount) {
-      nextStatus = 'underpaid';
-    } else if (nextPaid > prevLink.expected_amount) {
-      nextStatus = 'overpaid';
-    } else {
-      nextStatus = 'paid';
+  const affectsPayment =
+    nextAmount !== existing.amount || nextType !== existing.transaction_type ||
+    nextBankCode !== existing.bank_code || nextAccount !== existing.account_number ||
+    nextOrderId !== existing.order_id || nextDescription !== existing.description;
+  const updatedLinks: PaymentLinkRecord[] = [];
+  if (affectsPayment) {
+    const oldId = await db.prepare('SELECT payment_link_id FROM payment_allocations WHERE transaction_id = ?')
+      .bind(id).first<number>('payment_link_id');
+    // Explicit reassignment outranks a stale note. Clearing the code unlinks it;
+    // a subsequent amount-only edit must not reattach the old memo.
+    const unchangedMemo = nextDescription === existing.description;
+    const useOrderOnly = patch.order_id !== undefined || (oldId !== null && unchangedMemo);
+    const candidate = !nextOrderId && (useOrderOnly || unchangedMemo)
+      ? null
+      : await paymentCandidate(db, nextTx, useOrderOnly);
+    const linkId = candidate?.id ?? null;
+    const statements = [
+      db.prepare(`SELECT CASE WHEN
+          (SELECT payment_link_id FROM payment_allocations WHERE transaction_id = ?) IS ?
+          THEN 1 ELSE json('stale_allocation') END AS verified`).bind(id, oldId),
+      write,
+      db.prepare('DELETE FROM payment_allocations WHERE transaction_id = ? AND payment_link_id IS NOT ?')
+        .bind(id, linkId),
+    ];
+    if (candidate) {
+      // In-place adjustments are valid even after an invoice reached 'paid'.
+      statements.push(
+        db.prepare('UPDATE payment_allocations SET amount = ? WHERE transaction_id = ? AND payment_link_id = ? AND amount <> ?')
+          .bind(nextAmount, id, candidate.id, nextAmount),
+        ...allocationStatements(db, nextTx, candidate, true, oldId !== null),
+      );
     }
-
-    const isFullyPaid =
-      prevLink.expected_amount <= 0 ? nextPaid > 0 : nextPaid >= prevLink.expected_amount;
-    const nextMatchedTxId =
-      nextPaid <= 0
-        ? null
-        : stillMatches
-          ? id
-          : prevLink.matched_tx_id === id
-            ? null
-            : prevLink.matched_tx_id;
-    const nextPaidAt = nextPaid <= 0 ? null : isFullyPaid ? prevLink.paid_at || nowIso : prevLink.paid_at;
-
-    await db
-      .prepare(
-        `UPDATE payment_links
-         SET paid_amount = ?, status = ?, matched_tx_id = ?, paid_at = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .bind(nextPaid, nextStatus, nextMatchedTxId, nextPaidAt, nowIso, prevLink.id)
-      .run();
-
-    const refreshedPrevLink = await db
-      .prepare('SELECT * FROM payment_links WHERE id = ?')
-      .bind(prevLink.id)
-      .first<Record<string, unknown>>();
-    if (refreshedPrevLink) {
-      updatedLinks.push(mapPaymentLinkRow(refreshedPrevLink));
-    }
-
-    if (!stillMatches && nextTx.transaction_type === 'credit') {
-      const newlyMatched = await reconcilePaymentLinkForTransaction(db, nextTx);
-      if (newlyMatched) updatedLinks.push(newlyMatched);
-    }
-  } else if (nextTx.transaction_type === 'credit') {
-    const newlyMatched = await reconcilePaymentLinkForTransaction(db, nextTx);
-    if (newlyMatched) updatedLinks.push(newlyMatched);
+    await writeBatch(statements);
+    const links = await db.prepare(`SELECT * FROM payment_links WHERE id = ? OR id IN (
+        SELECT payment_link_id FROM payment_allocations WHERE transaction_id = ?
+      )`).bind(oldId ?? null, id).all<Record<string, unknown>>();
+    updatedLinks.push(...links.results.map(mapPaymentLinkRow));
+  } else {
+    await writeBatch([write]);
   }
-
+  invalidateDashboardCache(db);
   const updatedDetail = await getTransactionDetail(db, id);
   return {
     transaction: updatedDetail ?? nextTx,
@@ -2925,89 +2925,92 @@ export async function cancelPaymentLink(db: D1Database, id: number): Promise<Pay
   return row ? mapPaymentLinkRow(row) : null;
 }
 
+type PaymentCandidate = { id: number; order_code: string; tokens: string };
+
+// Never infer a recipient from an order code. The ingest / edit paths expand
+// masked accounts only when exactly one saved account matches the bank.
+async function paymentCandidate(
+  db: D1Database,
+  tx: TransactionRecord,
+  useOrderOnly = false,
+): Promise<PaymentCandidate | null> {
+  if (tx.transaction_type !== 'credit' || tx.amount <= 0 ||
+      ['manual', 'import', 'cash', 'debt', 'simulation'].includes(tx.source.toLowerCase()) ||
+      !tx.bank_code || ['CASH', 'OTHER'].includes(tx.bank_code.toUpperCase()) ||
+      !tx.account_number || !/^\d+$/.test(tx.account_number)) return null;
+
+  const code = tx.order_id?.trim().toUpperCase();
+  const candidates = new Set<string>(code ? [code] : []);
+  if (!useOrderOnly && tx.description) {
+    const memo = tx.description.toUpperCase();
+    for (const token of memo.match(/[A-Z0-9_-]+/g) || []) candidates.add(token);
+    for (const token of memo.match(/[A-Z0-9_]+/g) || []) candidates.add(token);
+  }
+  if (!candidates.size) return null;
+  // Search by indexed order codes, not just the 100 most recent links. Reject
+  // competing codes rather than picking whichever invoice was created last.
+  const tokens = JSON.stringify([...candidates]);
+  const { results } = await db.prepare(`SELECT id, order_code, bank_code, account_number FROM payment_links
+    WHERE order_code IN (SELECT value FROM json_each(?)) LIMIT 2`)
+    .bind(tokens).all<{ id: number; order_code: string; bank_code: string; account_number: string }>();
+  const match = results[0];
+  if (results.length !== 1 || (code && code !== match.order_code) ||
+      match.bank_code !== tx.bank_code || match.account_number !== tx.account_number) return null;
+  return { id: match.id, order_code: match.order_code, tokens };
+}
+
+function allocationStatements(
+  db: D1Database,
+  tx: TransactionRecord,
+  candidate: PaymentCandidate,
+  editing: boolean,
+  previouslyAllocated = false,
+): D1PreparedStatement[] {
+  // Historical paid totals cannot be divided retroactively. Never add an
+  // unallocated edit to a link with an unexplained pre-migration balance.
+  const legacyGuard = editing
+    ? `AND l.paid_amount = COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_link_id=l.id), 0)`
+    : '';
+  const statements = [
+    db.prepare(`INSERT INTO payment_allocations(transaction_id, payment_link_id, amount, created_at)
+      SELECT t.id, l.id, t.amount, ? FROM transactions t JOIN payment_links l
+        ON l.bank_code=t.bank_code AND l.account_number=t.account_number
+      WHERE t.id=? AND l.id=? AND l.order_code=? AND t.transaction_type='credit'
+        AND t.amount=? AND t.source=? AND NULLIF(t.order_id,'') IS ? AND NULLIF(t.description,'') IS ?
+        AND (? = 1 OR t.id > (SELECT before_tx_id FROM payment_allocation_state WHERE id = 1))
+        AND l.status IN ('pending','underpaid','expired')
+        AND NOT EXISTS (SELECT 1 FROM payment_links WHERE matched_tx_id=t.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_links WHERE id <> l.id AND order_code IN (SELECT value FROM json_each(?)))
+        ${legacyGuard}
+      ON CONFLICT(transaction_id) DO NOTHING`)
+      .bind(new Date().toISOString(), tx.id, candidate.id, candidate.order_code, tx.amount,
+        tx.source, tx.order_id, tx.description, Number(previouslyAllocated), candidate.tokens),
+  ];
+  if (!tx.order_id?.trim()) {
+    statements.push(db.prepare(`UPDATE transactions SET order_id = ? WHERE id = ?
+      AND (order_id IS NULL OR order_id = '') AND EXISTS (
+        SELECT 1 FROM payment_allocations WHERE transaction_id = ? AND payment_link_id = ?
+      )`).bind(candidate.order_code, tx.id, tx.id, candidate.id));
+  }
+  return statements;
+}
+
 export async function reconcilePaymentLinkForTransaction(
   db: D1Database,
   tx: TransactionRecord,
 ): Promise<PaymentLinkRecord | null> {
-  if (tx.transaction_type !== 'credit' || tx.amount <= 0) return null;
   await ensureSchema(db);
-
-  let matchedLinkId: number | null = null;
-  if (tx.order_id?.trim()) {
-    const row = await db
-      .prepare(
-        "SELECT id, order_code FROM payment_links WHERE order_code = ? AND status IN ('pending', 'underpaid', 'expired') LIMIT 1",
-      )
-      .bind(tx.order_id.trim().toUpperCase())
-      .first<{ id: number; order_code: string }>();
-    if (row) matchedLinkId = Number(row.id);
-  }
-
-  if (matchedLinkId === null && tx.description?.trim()) {
-    const upperDesc = tx.description.toUpperCase();
-    const tokenSet = new Set<string>();
-    for (const tok of upperDesc.match(/[A-Z0-9_-]+/g) || []) tokenSet.add(tok);
-    for (const tok of upperDesc.match(/[A-Z0-9_]+/g) || []) tokenSet.add(tok);
-
-    if (tokenSet.size > 0) {
-      const { results } = await db
-        .prepare("SELECT id, order_code FROM payment_links WHERE status IN ('pending', 'underpaid', 'expired') ORDER BY id DESC LIMIT 100")
-        .all<{ id: number; order_code: string }>();
-      for (const candidate of results) {
-        const code = String(candidate.order_code || '').trim().toUpperCase();
-        if (code && tokenSet.has(code)) {
-          matchedLinkId = Number(candidate.id);
-          break;
-        }
-      }
-    }
-  }
-
-  if (matchedLinkId === null) return null;
-  const linkId = matchedLinkId;
-  const roundedAmount = Math.round(tx.amount);
-  const nowIso = new Date().toISOString();
-
-  const upd = await db
-    .prepare(
-      `UPDATE payment_links
-       SET paid_amount = paid_amount + ?,
-           status = CASE
-             WHEN expected_amount <= 0 THEN 'paid'
-             WHEN paid_amount + ? < expected_amount THEN 'underpaid'
-             WHEN paid_amount + ? > expected_amount THEN 'overpaid'
-             ELSE 'paid'
-           END,
-           matched_tx_id = ?,
-           paid_at = CASE
-             WHEN expected_amount <= 0 OR paid_amount + ? >= expected_amount THEN COALESCE(paid_at, ?)
-             ELSE paid_at
-           END,
-           updated_at = ?
-       WHERE id = ? AND status IN ('pending', 'underpaid', 'expired')`,
-    )
-    .bind(roundedAmount, roundedAmount, roundedAmount, tx.id, roundedAmount, nowIso, nowIso, linkId)
-    .run();
-
-  if (Number(upd.meta.changes || 0) === 0) {
-    return null;
-  }
-
-  const updated = await db
-    .prepare('SELECT * FROM payment_links WHERE id = ?')
-    .bind(linkId)
-    .first<Record<string, unknown>>();
-  const mappedLink = updated ? mapPaymentLinkRow(updated) : null;
-  if (mappedLink && !tx.order_id?.trim()) {
-    await db
-      .prepare("UPDATE transactions SET order_id = ? WHERE id = ? AND (order_id IS NULL OR order_id = '')")
-      .bind(mappedLink.order_code, tx.id)
-      .run()
-      .catch(() => {});
-    invalidateDashboardCache(db);
-    tx.order_id = mappedLink.order_code;
-  }
-  return mappedLink;
+  const candidate = await paymentCandidate(db, tx);
+  if (!candidate) return null;
+  const statements = allocationStatements(db, tx, candidate, false);
+  // Single transfer ownership and trigger-updated totals are one atomic write.
+  const result = statements.length === 1 ? await statements[0].run() : (await db.batch(statements))[0];
+  if (!Number(result.meta.changes)) return null;
+  if (!tx.order_id?.trim()) tx.order_id = candidate.order_code;
+  invalidateDashboardCache(db);
+  const updated = await db.prepare('SELECT * FROM payment_links WHERE id = ?')
+    .bind(candidate.id).first<Record<string, unknown>>();
+  return updated ? mapPaymentLinkRow(updated) : null;
 }
 
 export async function listSepayApiTransactions(

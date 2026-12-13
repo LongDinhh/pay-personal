@@ -1,0 +1,13 @@
+{
+  "ppwc_version": 1,
+  "id": {{id}},
+  "source": "{{source}}",
+  "transaction_type": "{{transaction_type}}",
+  "bank_code": "{{bank_code}}",
+  "account_number": "{{account_number}}",
+  "reference_code": "{{bank_reference}}",
+  "transaction_date": "{{bank_timestamp}}",
+  "amount": {{amount}},
+  "order_id": "{{bank_order_id}}",
+  "description": "{{description}}"
+}

@@ -1,3 +1,4 @@
+import { IphoneDevices } from './IphoneDevices';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
@@ -12,15 +13,12 @@ import {
   Inbox,
   Mail,
   FileCode2,
-  Smartphone,
   Terminal,
   ArrowRight,
   Wand2,
   Globe,
   CheckCircle2,
   Save,
-  ZoomIn,
-  X,
   Bug,
 } from 'lucide-react';
 import type {
@@ -86,30 +84,6 @@ const SEPAY_SAMPLE = {
   referenceCode: 'FT26330555666',
 };
 
-interface IphoneShortcutScreenshot {
-  src: string;
-  alt: string;
-  title: string;
-  caption: string;
-}
-
-const IPHONE_SHORTCUT_SCREENSHOTS: IphoneShortcutScreenshot[] = [
-  {
-    src: '/anh-thong-bao-iphone.png',
-    alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ứng dụng ngân hàng TPBank Mobile',
-    title: 'Mẫu 1: Thông báo App Ngân hàng (TPBank Mobile)',
-    caption:
-      'Kích hoạt khi nhận thông báo từ TPBank Mobile (bật Tự động hóa, tắt Thông báo), gửi POST dạng Biểu mẫu gồm title = iPhone và message = biến Thông báo.',
-  },
-  {
-    src: '/hd-cau-hinh-nhan-thong-bao-iphone.png',
-    alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ví điện tử MoMo',
-    title: 'Mẫu 2: Thông báo Ví điện tử (MoMo)',
-    caption:
-      'Áp dụng tương tự cho MoMo hoặc các ngân hàng khác — mỗi ứng dụng cần báo tiền tạo một tự động hóa riêng với cùng đường dẫn và X-Api-Key.',
-  },
-];
-
 function friendlyEventExplanation(ev: InboundEventRecord): string {
   if (ev.transaction_id) return '';
   if (!ev.preview?.trim() && ev.status === 'skipped') {
@@ -140,7 +114,7 @@ export function InboundView({
 
   const [showApiKey, setShowApiKey] = useState(false);
   const [showHmac, setShowHmac] = useState(false);
-  const [activeIphoneShotIdx, setActiveIphoneShotIdx] = useState<number | null>(null);
+
 
   // Email Routing Auto-Bind fixed domain state
   const [emailDomain, setEmailDomain] = useState('');
@@ -216,27 +190,6 @@ export function InboundView({
   useEffect(() => {
     if (subTab === 'events') void loadEvents();
   }, [subTab, loadEvents, refreshTrigger]);
-
-  useEffect(() => {
-    if (activeIphoneShotIdx === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveIphoneShotIdx(null);
-      } else if (e.key === 'ArrowRight') {
-        setActiveIphoneShotIdx((prev) =>
-          prev === null ? null : (prev + 1) % IPHONE_SHORTCUT_SCREENSHOTS.length,
-        );
-      } else if (e.key === 'ArrowLeft') {
-        setActiveIphoneShotIdx((prev) =>
-          prev === null
-            ? null
-            : (prev - 1 + IPHONE_SHORTCUT_SCREENSHOTS.length) % IPHONE_SHORTCUT_SCREENSHOTS.length,
-        );
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIphoneShotIdx]);
 
   const handleDismissConfirm = async (id: number) => {
     try {
@@ -347,20 +300,13 @@ export function InboundView({
   const buildCurlSms = (keyVal: string) => `curl -X POST "${webhookEndpoint}" \\
   -H "Content-Type: application/json" \\
   -H "X-Api-Key: ${keyVal}" \\
-  -d '{"title":"iPhone","message":"Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: DH1024 chuyen tien. Số dư cuối: 76,056VND"}'`;
-
-  const buildCurlIphonePlain = (keyVal: string) => `curl -X POST "${webhookEndpoint}" \\
-  -H "Content-Type: text/plain; charset=utf-8" \\
-  -H "X-Api-Key: ${keyVal}" \\
-  --data-raw "(TPBank): 26/11/26;21:00TK: xxxx4567890PS:+20.000VNDSD: 83.049VNDND: DH1024 chuyen tienSO GD: 667ITC1260000011"`;
+  -d '{"title":"API","message":"Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: DH1024 chuyen tien. Số dư cuối: 76,056VND"}'`;
 
   const curlSmsExample = buildCurlSms(apiKey);
-  const curlIphoneExample = buildCurlIphonePlain(apiKey);
-  const curlIphoneDisplay = buildCurlIphonePlain(settings?.ingest_api_key ? maskedKey : apiKey);
 
   const jsonBodyExample = JSON.stringify(
     {
-      title: 'iPhone',
+      title: 'API',
       message:
         'Agribank: 20:59 26/11/2026 Tài khoản 1900123456789: +20,000VND. Nội dung giao dịch: DH1024 chuyen tien. Số dư cuối: 76,056VND',
     },
@@ -472,7 +418,7 @@ export function InboundView({
         <div>
           <h1>Kết nối nhận tin báo tiền</h1>
           <p>
-            Kết nối thông báo chuyển khoản từ iPhone, Android hoặc Email ngân hàng vào sổ thu chi tự động của bạn.
+            Tin từ khóa iPhone riêng chỉ để đối chiếu. Các kết nối khác dùng cấu hình độc lập.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -622,7 +568,7 @@ export function InboundView({
 
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             {/* Shared URL & Key Box for Webhook Clients */}
-            {guideClient !== 'gmail' && (
+            {guideClient !== 'gmail' && guideClient !== 'iphone' && (
               <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -674,224 +620,7 @@ export function InboundView({
               </div>
             )}
 
-            {/* Tab 1: iPhone Shortcuts */}
-            {guideClient === 'iphone' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Smartphone size={17} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />
-                    <strong style={{ fontSize: '14.5px', color: 'var(--ink-primary)' }}>
-                      Cài đặt ứng dụng Phím tắt (Shortcuts) trên iPhone
-                    </strong>
-                  </div>
-                  <span className="badge badge-success">Tự tách gộp nhiều thông báo &amp; chống trùng</span>
-                </div>
-
-                <div className="flat-well iphone-guide-steps">
-                  <strong style={{ fontSize: '13.5px', color: 'var(--ink-primary)' }}>
-                    3 bước tạo tự động hóa nhận báo tiền trực tiếp trên iPhone
-                  </strong>
-                  <ol className="iphone-step-list">
-                    <li>
-                      <strong>Chọn ứng dụng báo tiền:</strong> Mở ứng dụng <strong>Phím tắt</strong> → chuyển sang tab{' '}
-                      <strong>Tự động hóa</strong> → bấm dấu <strong>+</strong> → chọn điều kiện{' '}
-                      <strong>Thông báo</strong> (<em>Khi tôi nhận được thông báo từ…</em>) → chọn ngân hàng hoặc ví (ví dụ{' '}
-                      <strong>TPBank Mobile</strong>, <strong>MoMo</strong>, <strong>Vietcombank</strong>…) → bật xanh{' '}
-                      <strong>Tự động hóa</strong> (chạy ngay lập tức) và tắt <strong>Thông báo</strong>.
-                    </li>
-                    <li>
-                      <strong>Thêm lệnh gửi thông báo:</strong> Chọn tạo tự động hóa mới trống → tìm và thêm tác vụ{' '}
-                      <strong>Lấy nội dung của URL</strong> → dán <strong>Đường dẫn nhận thông báo</strong> (ô số 1 phía trên)
-                      và đổi <strong>Phương thức</strong> thành <strong>POST</strong>.
-                    </li>
-                    <li>
-                      <strong>Điền khóa bảo mật &amp; nội dung biểu mẫu:</strong> Mở mục <strong>Tiêu đề</strong>, thêm dòng{' '}
-                      <code className="mono">X-Api-Key</code> rồi dán mã ở ô số 2 phía trên. Ở mục{' '}
-                      <strong>Yêu cầu nội dung</strong>, chọn <strong>Biểu mẫu</strong> và thêm 2 trường văn bản:{' '}
-                      <code className="mono">title</code> điền <code className="mono">iPhone</code> và{' '}
-                      <code className="mono">message</code> chọn biến <strong>Thông báo</strong>.
-                    </li>
-                  </ol>
-                </div>
-
-                <div className="table-wrap" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Mục trên Phím tắt iPhone</th>
-                        <th>Kiểu mục</th>
-                        <th>Khóa (Key) nhập vào</th>
-                        <th>Giá trị (Value) điền vào</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><strong>Lấy nội dung của URL</strong></td>
-                        <td>Đường dẫn</td>
-                        <td><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
-                        <td><CopyChip value={webhookEndpoint} label="URL nhận thông báo" /></td>
-                      </tr>
-                      <tr>
-                        <td><strong>Phương thức</strong></td>
-                        <td>Chọn sẵn</td>
-                        <td><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
-                        <td><span className="badge badge-brand mono">POST</span></td>
-                      </tr>
-                      <tr>
-                        <td><strong>Tiêu đề</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="X-Api-Key" label="tên X-Api-Key" /></td>
-                        <td>Dán <strong>mã X-Api-Key</strong> đã chép ở ô số 2 phía trên</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="title" label="khóa title" /></td>
-                        <td>
-                          Gõ <code className="mono">iPhone</code>{' '}
-                          <span style={{ color: 'var(--ink-muted)' }}>(hoặc tên máy như iPhone Quầy 1; bỏ trống vẫn tự nhận)</span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="message" label="khóa message" /></td>
-                        <td>
-                          Chọn biến phép thuật <strong>Thông báo</strong>{' '}
-                          <span style={{ color: 'var(--ink-muted)' }}>(cũng chấp nhận tên khóa <code className="mono">body</code>)</span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: '14px', color: 'var(--ink-primary)' }}>
-                        Ảnh chụp màn hình cấu hình thực tế trên iPhone
-                      </strong>
-                      <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                        Đối chiếu đúng từng dòng như hình bên dưới. Bấm vào ảnh để phóng to xem rõ từng ô cài đặt.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="iphone-guide-gallery">
-                    {IPHONE_SHORTCUT_SCREENSHOTS.map((shot, idx) => (
-                      <figure key={shot.src} className="iphone-shot-card">
-                        <button
-                          type="button"
-                          className="iphone-shot-trigger"
-                          onClick={() => setActiveIphoneShotIdx(idx)}
-                          aria-label={`Phóng to ${shot.title}`}
-                        >
-                          <img
-                            src={shot.src}
-                            alt={shot.alt}
-                            className="iphone-shot-img"
-                            loading="lazy"
-                          />
-                          <span className="iphone-shot-zoom-badge">
-                            <ZoomIn size={14} aria-hidden="true" />
-                            <span>Phóng to</span>
-                          </span>
-                        </button>
-                        <figcaption className="iphone-shot-caption">
-                          <strong>{shot.title}</strong>
-                          <span>{shot.caption}</span>
-                        </figcaption>
-                      </figure>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="notice notice-info" style={{ marginBottom: 0 }}>
-                  <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
-                    <strong>Mẹo chạy ổn định lâu dài:</strong> Trước bước <em>Lấy nội dung của URL</em>, bạn có thể bọc thêm điều kiện{' '}
-                    <em>&ldquo;Nếu [Thông báo] có bất kỳ giá trị nào&rdquo;</em> để điện thoại không gửi gói tin trống. Nếu dùng nhiều app ngân hàng (như TPBank và MoMo), chỉ cần tạo 2 tự động hóa riêng cùng trỏ về link và mã khóa này.
-                  </div>
-                </div>
-
-                <details className="raw-details">
-                  <summary>
-                    <span>Cách thay thế: Gửi văn bản thô trực tiếp (Content-Type: text/plain)</span>
-                  </summary>
-                  <div className="raw-details-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <span style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                      Nếu trong Phím tắt bạn chọn Yêu cầu nội dung là <strong>Tệp (File)</strong> thay vì Biểu mẫu, chỉ cần thêm tiêu đề <code className="mono">Content-Type: text/plain; charset=utf-8</code> và truyền thẳng biến Thông báo vào:
-                    </span>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                      <CopyButton value={curlIphoneExample} label="cURL text/plain" text="Chép cURL mẫu" size="sm" />
-                    </div>
-                    <pre className="code-block">{curlIphoneDisplay}</pre>
-                  </div>
-                </details>
-
-                {activeIphoneShotIdx !== null && IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx] && (
-                  <div
-                    className="iphone-lightbox-backdrop"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].title}
-                    onClick={() => setActiveIphoneShotIdx(null)}
-                  >
-                    <div className="iphone-lightbox-card" onClick={(e) => e.stopPropagation()}>
-                      <div className="iphone-lightbox-head">
-                        <div>
-                          <strong style={{ fontSize: '15px', color: 'var(--ink-primary)' }}>
-                            {IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].title}
-                          </strong>
-                          <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                            {IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].caption}
-                          </p>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <a
-                            href={IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].src}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-sm"
-                          >
-                            <ExternalLink size={14} aria-hidden="true" />
-                            <span>Mở tab mới</span>
-                          </a>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setActiveIphoneShotIdx(null)}
-                            aria-label="Đóng xem ảnh"
-                          >
-                            <X size={15} aria-hidden="true" />
-                            <span>Đóng</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="iphone-lightbox-switcher">
-                        {IPHONE_SHORTCUT_SCREENSHOTS.map((shot, idx) => (
-                          <button
-                            key={shot.src}
-                            type="button"
-                            className={`filter-chip ${activeIphoneShotIdx === idx ? 'is-active' : ''}`}
-                            onClick={() => setActiveIphoneShotIdx(idx)}
-                          >
-                            {shot.title}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="iphone-lightbox-img-wrap">
-                        <img
-                          src={IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].src}
-                          alt={IPHONE_SHORTCUT_SCREENSHOTS[activeIphoneShotIdx].alt}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+            {guideClient === 'iphone' && <IphoneDevices />}
 
             {/* Tab 2: Cloudflare Email Routing Fixed Domain + Auto-Bind + Gmail Auto-Forwarding */}
             {guideClient === 'gmail' && (

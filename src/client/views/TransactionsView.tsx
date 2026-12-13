@@ -1,5 +1,6 @@
 import { StatementImport } from '../components/StatementImport';
 import { ManualTransaction } from '../components/ManualTransaction';
+import { CloseoutButton } from '../components/Closeout';
 import { TagFilters, TagBadges } from '../components/TransactionTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -220,6 +221,7 @@ export function TransactionsView({ onChanged, onInspectTransaction, refreshTrigg
           </p>
         </div>
         <div className="header-actions">
+          <CloseoutButton />
           <button type="button" className="btn" aria-expanded={showImport} onClick={() => setShowImport(v => !v)}>
             {showImport ? 'Đóng nhập sao kê' : 'Nhập CSV / Excel'}
           </button>

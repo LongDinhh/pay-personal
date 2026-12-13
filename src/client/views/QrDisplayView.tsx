@@ -1,3 +1,4 @@
+import { observeCounterPayment, type CounterPayment } from '../../shared/counter-payment';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -24,15 +25,6 @@ import type { SettingsSection } from './SettingsView';
 
 const DEFAULT_TAGS = ['THANH TOAN', 'BAN 01', 'BAN 02', 'MANG VE'];
 const QUICK_AMOUNTS = [0, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
-
-function normalizeMatchText(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[đĐ]/g, 'd')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toLowerCase();
-}
 
 export function QrDisplayView({
   receivingAccounts,
@@ -68,7 +60,9 @@ export function QrDisplayView({
   const [qrImage, setQrImage] = useState({ payload: '', url: '' });
   const [isKioskOpen, setIsKioskOpen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
-  const [matchedTx, setMatchedTx] = useState<TransactionRecord | null>(null);
+  const [counterPayment, setMatchedTx] = useState<CounterPayment>(null);
+  const matchedTx = counterPayment === 'review' ? null : counterPayment;
+  const seenTxId = useRef(lastRealtimeTx?.id);
   const [dismissedTxId, setDismissedTxId] = useState<number | null>(null);
   const kioskRef = useRef<HTMLDivElement>(null);
   const { notify } = useToast();
@@ -201,27 +195,18 @@ export function QrDisplayView({
     };
   }, [emvPayload]);
 
-  // Live payment match from WebSocket Durable Object
+  // A retained event must not match a newly opened QR or a later form edit.
   useEffect(() => {
-    if (!lastRealtimeTx || lastRealtimeTx.id === dismissedTxId) return;
-    if (lastRealtimeTx.transaction_type !== 'credit') return;
+    setMatchedTx(null);
+  }, [selectedBankCode, accountNumber, customContent, amount]);
 
-    const cleanTarget = normalizeMatchText(customContent);
-    const haystack = normalizeMatchText(`${lastRealtimeTx.order_id || ''} ${lastRealtimeTx.description || ''}`);
-    const contentMatched = cleanTarget.length >= 3 && haystack.includes(cleanTarget);
-
-    const txAcc = (lastRealtimeTx.account_number || '').trim();
-    const accMatched =
-      !accountNumber.trim() ||
-      !txAcc ||
-      txAcc.includes(accountNumber.trim()) ||
-      accountNumber.trim().endsWith(txAcc.replace(/^[xX*]+/, ''));
-    const amountMatched = amount > 0 && lastRealtimeTx.amount === amount && accMatched;
-
-    if (contentMatched || amountMatched) {
-      setMatchedTx(lastRealtimeTx);
-    }
-  }, [lastRealtimeTx, dismissedTxId, customContent, amount, accountNumber]);
+  useEffect(() => {
+    if (!lastRealtimeTx || seenTxId.current === lastRealtimeTx.id) return;
+    seenTxId.current = lastRealtimeTx.id;
+    if (lastRealtimeTx.id === dismissedTxId || !emvPayload || initialOrder) return;
+    const receiver = accounts?.find(a => a.bank_code === selectedBankCode && a.account_number === accountNumber);
+    setMatchedTx(previous => observeCounterPayment(previous, lastRealtimeTx, receiver ?? null, amount, customContent));
+  }, [lastRealtimeTx, dismissedTxId, accounts, selectedBankCode, accountNumber, amount, customContent, emvPayload, initialOrder]);
 
   useEffect(() => {
     if (!isKioskOpen) return;
@@ -312,10 +297,11 @@ export function QrDisplayView({
           <div className="kiosk-paid-icon">
             <CheckCircle2 size={44} aria-hidden="true" />
           </div>
-          <div className="kiosk-paid-title">ĐÃ NHẬN THANH TOÁN THÀNH CÔNG</div>
+          <div className="kiosk-paid-title">THÔNG BÁO KHỚP VỚI MÃ QR</div>
           <div className="kiosk-paid-amount mono">+{formatVND(matchedTx.amount)}</div>
           <div className="kiosk-paid-words">{amountToVietnameseWords(matchedTx.amount)}</div>
           <div className="kiosk-paid-meta">
+            <span>Hãy kiểm tra ứng dụng ngân hàng trước khi giao hàng.</span>
             <span>{matchedTx.bank_name}</span>
             {matchedTx.order_id && <span className="mono">Mã: {matchedTx.order_id}</span>}
             {matchedTx.sender_name && <span>Người gửi: {matchedTx.sender_name}</span>}
@@ -387,7 +373,9 @@ export function QrDisplayView({
 
           <div className="kiosk-wait-foot">
             <span className="pulse-dot" aria-hidden="true" />
-            <span>Màn hình sẽ tự động báo xanh &amp; phát âm thanh ngay khi tiền vào tài khoản</span>
+            <span>{counterPayment === 'review'
+              ? 'Cần đối chiếu các khoản chuyển trong ứng dụng ngân hàng.'
+              : 'Chỉ đối chiếu một khoản đúng tài khoản, mã đơn và số tiền. Nếu trả nhiều lần, hãy kiểm tra thủ công.'}</span>
           </div>
         </div>
       )}
@@ -400,7 +388,7 @@ export function QrDisplayView({
         <div>
           <h1>Màn hình QR tại quầy</h1>
           <p>
-            Hiển thị mã VietQR cỡ lớn cho khách quét tại quầy, tuỳ chỉnh nội dung chuyển khoản và tự động nhảy xác nhận khi tiền về.
+            Dùng mã riêng cho mỗi đơn, ví dụ DH1024. Thông báo khớp không thay thế xác nhận của ngân hàng.
           </p>
         </div>
         <div className="header-actions">

@@ -8,6 +8,15 @@
 
 ---
 
+## Đối soát và WooCommerce trên môi trường thử
+
+Sao lưu và thử khôi phục trên D1 riêng trước khi nâng cấp từ 0014. Áp dụng lần lượt 0015 (phân bổ), 0016 ([thu ngân thử nghiệm](docs/named-staff-pilot.md), mặc định tắt) và 0017 (iPhone). Dùng đúng thư mục migration của nhánh đang chạy.
+
+- [Chốt ca](docs/closeout.md) cho phép quản trị viên lọc theo tài khoản, giờ Việt Nam và xuất CSV.
+- [Plugin WooCommerce 0.2.1](plugins/pay-personal-woocommerce/README.md) hỗ trợ nhiều tài khoản. [Cấu hình webhook](plugins/pay-personal-woocommerce/docs/ppwc-wire.md) với nguồn giao dịch đã xác thực.
+- [Khóa riêng cho iPhone](plugins/pay-personal-woocommerce/docs/IPHONE.md) gửi thông báo vào hộp thư rà soát. Những tin này không tự ghi sổ hay xác nhận đơn.
+
+
 ## Tính năng nổi bật
 
 - **Nhận biến động qua Cloudflare Email Routing (`email()`)**
@@ -21,7 +30,10 @@
   - Tự động tách chuỗi gộp nhiều thông báo ngân hàng và chống trùng khi quét lại màn hình.
 - **Chống trùng 2 lớp & Tách mã đơn hàng thông minh**
   - Lớp 1: Khoá duy nhất `(channel, external_event_id)` trên bảng `inbound_events`.
-  - Lớp 2: Cửa sổ chống trùng 10 phút theo `(bank_code, transaction_type, amount, order_id)`.
+  - Lớp 2: Đối chiếu mã tham chiếu theo ngân hàng, tài khoản và chiều giao dịch. Hai lần chuyển bằng nhau cho cùng đơn vẫn ghi nhận riêng nếu mỗi lần có mã tham chiếu khác nhau (từ 4 ký tự). Khi thiếu mã tin cậy, hệ thống dùng cửa sổ 10 phút theo cùng tài khoản, mã đơn, số tiền và chiều giao dịch.
+- **Đối soát từng lần chuyển (từ migration 0015)**
+  - Link thanh toán chỉ tự ghi nhận tiền vào khi khớp đúng ngân hàng, tài khoản và mã đơn. Nếu tài khoản bị che, chỉ dùng khi khớp duy nhất một tài khoản đã lưu. Giao dịch ghi tay, nhập sao kê hoặc mô phỏng không xác nhận link. Khi sửa hoặc xóa khoản đã đối soát, số đã nhận và số còn thiếu được tính lại.
+  - Hệ thống giữ nguyên tổng tiền lịch sử, không suy đoán từng lần chuyển trước khi nâng cấp. Sửa hoặc xóa giao dịch cũ chưa có phân bổ không tự điều chỉnh tổng này. Nếu bản sao cũ không có phân bổ, hãy khôi phục sang D1 trống thay vì ghi đè sổ đã có phân bổ.
 - **Phát Webhook đích (Outbound) & Tự động thử lại qua Cron (`scheduled()`)**
   - Tương thích **1:1 chuẩn SePay 12 trường** (kèm chữ ký `X-SePay-Signature` + `X-SePay-Timestamp`), JSON chuẩn, hoặc **Custom JSON Template** (Discord, Slack, Lark, n8n...).
   - Bộ lọc linh hoạt theo chiều tiền (`credit`/`debit`/`both`), ngân hàng, số tài khoản (hỗ trợ cả STK che dạng `xxxx4567890`), số tiền tối thiểu và tiền tố mã đơn (`DH`, `ORD`, `PAY`, `TT`...).

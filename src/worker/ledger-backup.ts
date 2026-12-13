@@ -74,12 +74,15 @@ export async function validateBackup(file: FullBackupPayload): Promise<Snapshot>
       Number.isFinite(Date.parse(file.exported_at)),
     'Định dạng hoặc phiên bản bản sao không được hỗ trợ.',
   );
-  const data = file.tables;
   valid(
-    jsonSize(data) <= MAX_BACKUP_BYTES && file.checksum === (await sha256Hex(JSON.stringify(data))),
+    jsonSize(file.tables) <= MAX_BACKUP_BYTES && file.checksum === (await sha256Hex(JSON.stringify(file.tables))),
     'Bản sao quá lớn hoặc sai mã kiểm tra.',
   );
-  valid(Object.keys(data).length === order.length, 'Thiếu hoặc thừa nhóm dữ liệu.');
+  // Verify the original checksum first. Old v1 exports contain totals, not a transfer ledger.
+  const data = Object.hasOwn(file.tables, 'payment_allocations')
+    ? file.tables
+    : { ...file.tables, payment_allocations: [] };
+  valid(Object.keys(data).length === order.length && Object.keys(file.tables).every((t) => Object.hasOwn(tables, t)), 'Thiếu hoặc thừa nhóm dữ liệu.');
   for (const table of order) {
     const rows = data[table],
       columns = tables[table].split(',');
@@ -140,6 +143,24 @@ export async function validateBackup(file: FullBackupPayload): Promise<Snapshot>
       'Số tiền, loại hoặc ngày giao dịch không hợp lệ.',
     );
   }
+  const links = new Map(data.payment_links.map((l) => [l.id, l]));
+  const allocated = new Map<Row['id'], number>();
+  const assigned = new Set<Row['id']>();
+  for (const a of data.payment_allocations) {
+    const tx = txs.get(a.transaction_id);
+    const link = links.get(a.payment_link_id);
+    const sum = (allocated.get(a.payment_link_id) || 0) + Number(a.amount);
+    valid(
+      tx && link && !assigned.has(a.transaction_id) && tx.transaction_type === 'credit' &&
+      !['manual', 'debt', 'cash', 'import', 'simulation'].includes(String(tx.source).toLowerCase()) &&
+      tx.bank_code === link.bank_code && tx.account_number === link.account_number &&
+      String(tx.order_id).toUpperCase() === link.order_code &&
+      tx.amount === a.amount && Number(a.amount) > 0 && sum <= Number(link.paid_amount),
+      'Phân bổ thanh toán không khớp giao dịch hoặc đơn hàng.',
+    );
+    assigned.add(a.transaction_id);
+    allocated.set(a.payment_link_id, sum);
+  }
   const paid = new Map(data.debts.map((d) => [d.id, 0]));
   for (const record of [...data.debts, ...data.debt_payments]) {
     const linked = record.linked_transaction_id;
@@ -191,10 +212,37 @@ function unchangedTransactions(before: Snapshot, next: Snapshot) {
   );
 }
 
+// Staff grants/proofs are operational data, never part of a transferable
+// ledger. Replacing the account table would silently cascade-delete them.
+// Also guard a concurrent 0016 install between planning and the actual batch.
+async function guardStaffAccounts(db: D1Database) {
+  const names = ['staff_account_grants', 'staff_credit_proofs'];
+  const installed = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
+    AND name IN ('staff_account_grants','staff_credit_proofs')`).all<{ name: string }>();
+  const conditions = names.map((name) => installed.results.some((t) => t.name === name)
+    ? `NOT EXISTS (SELECT 1 FROM ${name} LIMIT 1)`
+    : `NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='${name}')`);
+  const predicate = conditions.join(' AND ');
+  valid(await db.prepare(`SELECT ${predicate} AS available`).first('available'),
+    'Không thể thay thế tài khoản đang có phân quyền hoặc lịch sử thu ngân. Hãy khôi phục sang D1 trống.');
+  return db.prepare(`SELECT CASE WHEN ${predicate} THEN 1 ELSE json('staff_accounts_changed') END AS verified`);
+}
+
 export async function applySnapshot(db: D1Database, before: Snapshot, next: Snapshot) {
   const batch = assertSnapshot(db, before);
   const changed = new Set(order.filter((t) => JSON.stringify(before[t]) !== JSON.stringify(next[t])));
-  if (changed.has('bank_accounts')) changed.add('bank_account_aliases');
+  // Restoring a link cascades its allocations. Rebuild both as one unit,
+  // but leave them alone for unrelated resets (e.g. tags).
+  const keep = unchangedTransactions(before, next);
+  if (changed.has('payment_links') || changed.has('payment_allocations') ||
+      before.payment_allocations.some((a) => !keep.has(a.transaction_id))) {
+    changed.add('payment_links');
+    changed.add('payment_allocations');
+  }
+  if (changed.has('bank_accounts')) {
+    batch.push(await guardStaffAccounts(db));
+    changed.add('bank_account_aliases');
+  }
   if (changed.has('transaction_tags')) changed.add('transaction_tag_links');
   if (changed.has('transactions')) {
     changed.add('transaction_tag_links');
@@ -209,7 +257,6 @@ export async function applySnapshot(db: D1Database, before: Snapshot, next: Snap
       db.prepare('UPDATE debts SET auto_transaction=0'),
     );
   }
-  const keep = unchangedTransactions(before, next);
   for (const table of [...order].reverse()) {
     if (!changed.has(table)) continue;
     if (table === 'transactions') {
@@ -241,12 +288,35 @@ export async function applySnapshot(db: D1Database, before: Snapshot, next: Snap
       if (table === 'debts' && c === 'settled_at') return 'NULL';
       return `json_extract(value,'$.${c}')`;
     });
-    const rows = table === 'transactions' ? next.transactions.filter((tx) => !keep.has(tx.id)) : next[table];
+    let rows = table === 'transactions' ? next.transactions.filter((tx) => !keep.has(tx.id)) : next[table];
+    if (table === 'payment_links') {
+      // Start at the unallocated legacy balance; insert triggers restore proven contributions.
+      const allocated = new Map<Row['id'], number>();
+      for (const a of next.payment_allocations) {
+        allocated.set(a.payment_link_id, (allocated.get(a.payment_link_id) || 0) + Number(a.amount));
+      }
+      rows = rows.map((l) => ({ ...l, paid_amount: Number(l.paid_amount) - (allocated.get(l.id) || 0) }));
+    }
     batch.push(
       db
         .prepare(`INSERT INTO ${table} (${tables[table]}) SELECT ${values.join(',')} FROM json_each(?)`)
         .bind(JSON.stringify(rows)),
     );
+  }
+  if (changed.has('transactions')) {
+    // Restored transfers may pre-date the allocation ledger. Unknown historic
+    // splits are never eligible for fresh auto-allocation via an edit.
+    const watermark = next.transactions.reduce((max, tx) =>
+      keep.has(tx.id) ? max : Math.max(max, Number(tx.id)), 0);
+    if (watermark) batch.push(db.prepare(
+      'UPDATE payment_allocation_state SET before_tx_id = MAX(before_tx_id, ?) WHERE id = 1',
+    ).bind(watermark));
+  }
+  if (changed.has('payment_allocations') && next.payment_allocations.length) {
+    // Restore historical timestamps and pointer, not the replay order or today's clock.
+    batch.push(db.prepare(`UPDATE payment_links SET (status,matched_tx_id,paid_at,updated_at) = (
+      SELECT value->>'status',value->>'matched_tx_id',value->>'paid_at',value->>'updated_at'
+      FROM json_each(?) WHERE value->>'id' = payment_links.id)`).bind(JSON.stringify(next.payment_links)));
   }
   if (changed.has('debts')) {
     batch.push(
@@ -286,7 +356,13 @@ export async function planChange(db: D1Database, action: 'reset' | 'restore', bo
     valid(Array.isArray(body.groups), 'Thiếu nhóm cần đặt lại.');
     next = resetSelection(current.tables, body.groups);
   } else {
-    next = await validateBackup(body.file as FullBackupPayload);
+    const file = body.file as FullBackupPayload;
+    next = await validateBackup(file);
+    valid(
+      Object.hasOwn(file.tables, 'payment_allocations') || !current.tables.payment_allocations.length,
+      'Bản sao cũ thiếu phân bổ thanh toán. Hãy khôi phục sang D1 trống để giữ nguyên các khoản đã đối soát.',
+    );
+    if (JSON.stringify(next.bank_accounts) !== JSON.stringify(current.tables.bank_accounts)) await guardStaffAccounts(db);
     // Retain newer preferences when restoring an older file.
     const keys = new Set(next.settings.map((row) => row.key));
     next = {

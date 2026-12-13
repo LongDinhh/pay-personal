@@ -1,3 +1,4 @@
+import { observeCounterPayment, type CounterPayment } from '../../shared/counter-payment';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -50,10 +51,6 @@ function normalizeSearchText(raw: string): string {
     .replace(/[đĐ]/g, 'd')
     .toLowerCase()
     .trim();
-}
-
-function normalizeMatchToken(raw: string): string {
-  return normalizeSearchText(raw).replace(/[^a-z0-9]/g, '');
 }
 
 interface BillItem {
@@ -118,7 +115,9 @@ export function ReceiptPrinterView({
     url: string;
     amount: number;
   } | null>(null);
-  const [realtimeMatchedTx, setRealtimeMatchedTx] = useState<TransactionRecord | null>(null);
+  const [counterPayment, setRealtimeMatchedTx] = useState<CounterPayment>(null);
+  const realtimeMatchedTx = counterPayment === 'review' ? null : counterPayment;
+  const seenTxId = useRef(lastRealtimeTx?.id);
   const [customerName, setCustomerName] = useState('Khách lẻ');
   const [items, setItems] = useState<BillItem[]>([
     { id: '1', name: 'Sản phẩm / Dịch vụ 1', qty: 1, price: 150_000 },
@@ -375,33 +374,21 @@ export function ReceiptPrinterView({
 
   useEffect(() => {
     setRealtimeMatchedTx(null);
+  }, [mode, billNumber, chosenAccount?.bank_code, chosenAccount?.account_number, grandTotal]);
+
+  useEffect(() => {
     setCreatedPayLink(null);
   }, [billNumber]);
 
   useEffect(() => {
-    if (mode !== 'custom' || !lastRealtimeTx || lastRealtimeTx.transaction_type !== 'credit') return;
-    const targetCode = normalizeMatchToken(billNumber);
-    const haystack = normalizeMatchToken(`${lastRealtimeTx.order_id || ''} ${lastRealtimeTx.description || ''}`);
-    const codeHit = targetCode.length >= 3 && haystack.includes(targetCode);
-    const accMatched =
-      !chosenAccount ||
-      !lastRealtimeTx.account_number ||
-      lastRealtimeTx.account_number.includes(chosenAccount.account_number.trim()) ||
-      chosenAccount.account_number.trim().endsWith(lastRealtimeTx.account_number.replace(/^[xX*]+/, ''));
-    const exactAmountHit = grandTotal > 0 && lastRealtimeTx.amount === grandTotal && accMatched;
-    if (codeHit || exactAmountHit) {
-      setRealtimeMatchedTx(lastRealtimeTx);
-      notify(`Đã nhận thanh toán ${formatVND(lastRealtimeTx.amount)} cho đơn ${billNumber}!`);
-    }
-  }, [lastRealtimeTx, mode, billNumber, chosenAccount, grandTotal, notify]);
+    if (!lastRealtimeTx || seenTxId.current === lastRealtimeTx.id) return;
+    seenTxId.current = lastRealtimeTx.id;
+    if (mode !== 'custom' || !chosenAccount || chosenAccount.id !== selectedAccId) return;
+    setRealtimeMatchedTx(previous => observeCounterPayment(previous, lastRealtimeTx, chosenAccount, grandTotal, billNumber));
+  }, [lastRealtimeTx, mode, billNumber, chosenAccount, selectedAccId, grandTotal]);
 
-  const effectiveReceiptStyle = useMemo<ReceiptStyleConfig>(
-    () =>
-      mode === 'custom' && realtimeMatchedTx
-        ? { ...receiptStyle, stamp_label: 'ĐÃ THANH TOÁN' }
-        : receiptStyle,
-    [mode, realtimeMatchedTx, receiptStyle],
-  );
+  // A notification is not proof of settlement. Never auto-stamp a custom bill.
+  const effectiveReceiptStyle = receiptStyle;
 
   const renderReceiptImageBlob = async (): Promise<Blob> =>
     renderStyledReceiptBlob({
@@ -1049,12 +1036,17 @@ export function ReceiptPrinterView({
               {mode === 'custom' && realtimeMatchedTx && (
                 <span className="pill is-ok" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <CheckCircle2 size={13} aria-hidden="true" />
-                  <span>ĐÃ NHẬN {formatVND(realtimeMatchedTx.amount)}</span>
+                  <span>KHỚP {formatVND(realtimeMatchedTx.amount)}</span>
                 </span>
               )}
             </div>
           </div>
 
+          {mode === 'custom' && counterPayment === 'review' && (
+            <div className="notice notice-warning no-print" role="status">
+              Cần đối chiếu thủ công. Kiểm tra từng khoản chuyển trong ứng dụng ngân hàng.
+            </div>
+          )}
           {mode === 'custom' && realtimeMatchedTx && (
             <div
               className="no-print"
@@ -1074,7 +1066,7 @@ export function ReceiptPrinterView({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
                 <CheckCircle2 size={18} aria-hidden="true" />
                 <span>
-                  Tiền vừa về {formatVND(realtimeMatchedTx.amount)} · Hoá đơn đã tự động đóng dấu ĐÃ THANH TOÁN!
+                  Thông báo khớp {formatVND(realtimeMatchedTx.amount)}. Hãy kiểm tra ứng dụng ngân hàng trước khi in phiếu thu.
                 </span>
               </div>
               <button
