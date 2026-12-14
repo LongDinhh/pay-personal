@@ -5197,3 +5197,57 @@ dialog.modal-box {
   .nav-btn.edit-mobile-shortcuts { display: flex; }
   .mobile-tab-btn { min-width: 0; }
 }
+
+/* The main menu and phone shortcuts have independent ordering. */
+.prefs-sections { justify-self: start; scroll-margin-top: 82px; }
+.prefs-sections button { min-height: 36px; }
+.prefs-menu-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 35%); gap: 24px; }
+.prefs-menu-list label { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.prefs-menu-list .prefs-row { scroll-margin-block: 80px 150px; }
+.prefs-menu-list small { margin-top: 1px; font-size: 12px; }
+.prefs-switch {
+  appearance: none;
+  margin: 0;
+  padding: 3px;
+  flex: none;
+  width: 36px;
+  height: 22px;
+  border-radius: 20px;
+  background: var(--ink-muted);
+  cursor: pointer;
+}
+.prefs-switch::after {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+}
+.prefs-switch:checked { background: var(--brand); }
+.prefs-switch:checked::after { transform: translateX(14px); }
+.prefs-switch:disabled { opacity: .55; cursor: not-allowed; }
+@media (forced-colors: active) {
+  .prefs-switch { appearance: auto; }
+  .prefs-switch::after { display: none; }
+}
+.prefs-menu-preview { align-self: start; position: sticky; top: 80px; font-size: 13px; }
+.prefs-menu-preview ol {
+  list-style-position: inside;
+  color: var(--rail-text);
+  background: var(--rail-bg);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  margin: 8px 0;
+}
+.prefs-menu-preview li { padding: 4px 0; }
+.prefs-menu-preview li::marker { color: var(--rail-muted); }
+.prefs-save { justify-content: flex-end; }
+@media (max-width: 680px) {
+  .prefs-menu-grid { display: flex; flex-direction: column-reverse; gap: 10px; }
+  .prefs-menu-preview { position: static; width: 100%; }
+  .prefs-menu-preview ol { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 12px; }
+  .prefs-menu-preview li { padding: 0; }
+  .prefs-sections { display: grid; grid-template-columns: 1fr 1fr; justify-self: stretch; }
+  .prefs-save { justify-content: center; padding: 8px; gap: 6px; }
+}

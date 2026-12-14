@@ -1,6 +1,6 @@
 import { NamedStaffPanel } from '../components/NamedStaffPanel';
 import { PreferencesContext, PreferencesPanel } from '../components/PreferencesPanel';
-import { enabled } from '../../shared/preferences';
+import { enabled, pageIds } from '../../shared/preferences';
 import { DataPanel, DomainPanel } from '../components/DataPanel';
 import { DEFAULT_AI_MODEL } from '../../shared/ai-model';
 import { ReportRules } from '../components/ReportRules';
@@ -102,7 +102,7 @@ import {
   type VoicePrefs,
 } from '../realtime';
 
-export type SettingsSection = 'accounts' | 'receipt' | 'alerts' | 'parser' | 'security' | 'data' | 'personalize' | 'shortcuts';
+export type SettingsSection = 'accounts' | 'receipt' | 'alerts' | 'parser' | 'security' | 'data' | 'personalize' | 'shortcuts' | 'advanced';
 
 const AI_MODEL_OPTIONS = [
   { value: '@cf/meta/llama-3.1-8b-instruct-fp8', label: 'Tiêu chuẩn (Nhanh, nhẹ)' },
@@ -313,7 +313,11 @@ export function SettingsView({
   onSettingsSaved?: () => void;
   onNavigate?: (tab: string) => void;
 }) {
-  const { prefs } = React.useContext(PreferencesContext);
+  const { prefs, labels } = React.useContext(PreferencesContext);
+  const hidden = prefs.nav_menu?.hidden ?? [];
+  const advanced = pageIds.filter((id) => enabled(prefs, id) && (
+    hidden.includes(id) || ['inbound', 'parser', 'mailbox', 'webhooks', 'mcp'].includes(id)
+  ));
   const personalizing = subTab === 'personalize' || subTab === 'shortcuts';
 
   // D1 Settings state
@@ -1367,7 +1371,7 @@ export function SettingsView({
         </div>
       </header>
 
-      <div className="notice notice-info settings-ai-tip">
+      {!hidden.includes('mcp') && !personalizing && subTab !== 'advanced' && <div className="notice notice-info settings-ai-tip">
         <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
           <Bot size={17} style={{ flexShrink: 0, color: 'var(--brand-ink)' }} aria-hidden="true" />
           <span style={{ fontSize: '13px', lineHeight: 1.45 }}>
@@ -1384,7 +1388,7 @@ export function SettingsView({
             <span>Mở Trợ lý AI (MCP)</span>
           </button>
         )}
-      </div>
+      </div>}
 
       {/* Sub-tabs navigation */}
       <div style={{ marginBottom: 18 }}>
@@ -1444,16 +1448,32 @@ export function SettingsView({
             <Shield size={14} aria-hidden="true" />
             <span>Thu ngân &amp; Bảo mật</span>
           </button>
-          {(['data', 'personalize'] as const).map(key => (
-            <button key={key} type="button" role="tab" aria-selected={subTab === key}
+          {(['data', 'personalize', 'advanced'] as const).map(key => (
+            <button key={key} type="button" role="tab" aria-selected={key === 'personalize' ? personalizing : subTab === key}
               className={(key === 'personalize' ? personalizing : subTab === key) ? 'is-active' : ''} onClick={() => setSubTab(key)}>
-              {key === 'data' ? 'Dữ liệu' : 'Giao diện & tính năng'}
+              {key === 'data' ? 'Dữ liệu' : key === 'advanced' ? 'Nâng cao' : 'Giao diện & tính năng'}
             </button>
           ))}
         </div>
       </div>
 
       {personalizing && <PreferencesPanel focusShortcuts={subTab === 'shortcuts'} />}
+      {subTab === 'advanced' && (
+        <section className="panel panel-body ledger-panel">
+          <h2>Kết nối và các mục đã ẩn</h2>
+          <p className="panel-sub">Mở một công cụ tại đây mà không cần đưa trở lại menu.</p>
+          <div className="ledger-actions">
+            {advanced.map((id) => (
+              <button type="button" className="btn" key={id} onClick={() => onNavigate?.(id)}>
+                {labels[id]}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="link-btn" onClick={() => setSubTab('personalize')}>
+            Chỉnh menu và bật lại tính năng
+          </button>
+        </section>
+      )}
       {subTab === 'data' && <DataPanel />}
       {subTab === 'security' && <DomainPanel />}
 
@@ -4454,7 +4474,7 @@ export function SettingsView({
           </>
         )}
 
-        {subTab !== 'data' && !personalizing && <div className="sticky-save-bar">
+        {subTab !== 'data' && subTab !== 'advanced' && !personalizing && <div className="sticky-save-bar">
           <span
             style={{
               fontSize: '13px',

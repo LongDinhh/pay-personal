@@ -1,5 +1,5 @@
 import { PreferencesContext } from './components/PreferencesPanel';
-import { defaults, enabled, pages, visibleShortcuts } from '../shared/preferences';
+import { defaults, enabled, menuPages, pages, visibleShortcuts } from '../shared/preferences';
 import { requestJson } from './api';
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
@@ -637,13 +637,27 @@ function WorkspaceShell() {
     },
   ];
 
+  const visible = menuPages(prefs);
+  const grouped = navGroups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => visible.includes(item.key)),
+  })).filter((group) => group.items.length);
+  // Keep the familiar sections unless they would override the user's chosen order.
+  const items = grouped.flatMap((group) => group.items);
+  const menu = items.every((item, index) => item.key === visible[index])
+    ? grouped
+    : [{ label: 'Menu của bạn', items: items.sort((a, b) => visible.indexOf(a.key) - visible.indexOf(b.key)) }];
+  const labels = { ...pages };
+  for (const group of navGroups) {
+    for (const item of group.items) labels[item.key] = item.label;
+  }
   const quick = visibleShortcuts(prefs);
   const icons = new Map(navGroups.flatMap(group => group.items.map(item => [item.key, item.icon] as const)));
   const activeMeta = TAB_META[tab];
   const soundActive = voicePrefs.chimeEnabled || voicePrefs.voiceEnabled;
 
   return (
-    <PreferencesContext.Provider value={{prefs,update:setPrefs}}>
+    <PreferencesContext.Provider value={{ prefs, update: setPrefs, labels }}>
     <div className="app-shell">
       <a href="#main-workspace" className="skip-link">
         Chuyển tới nội dung chính
@@ -683,10 +697,10 @@ function WorkspaceShell() {
             <Smartphone size={16} aria-hidden="true" />
             <span>Chỉnh lối tắt</span>
           </button>
-          {navGroups.map((group) => (
+          {menu.map((group) => (
             <div key={group.label} className="nav-group" role="group" aria-label={group.label}>
               <div className="nav-group-label">{group.label}</div>
-              {group.items.filter(item => enabled(prefs,item.key)).map((item) => {
+              {group.items.map((item) => {
                 const active = tab === item.key;
                 return (
                   <button
