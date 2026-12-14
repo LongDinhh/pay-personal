@@ -18,7 +18,12 @@ export async function writePreferences(db: D1Database, input: Record<string, unk
     !input.dashboard_layout
   )
     return null;
-  const next = { ...normalizePreferences(input), revision: crypto.randomUUID() };
+  // A tab with the previous client can still save dashboard preferences without
+  // silently undoing the menu change. The stale revision check remains atomic.
+  const normalizedInput = Object.hasOwn(input, 'nav_menu')
+    ? input
+    : { ...input, nav_menu: (await readPreferences(db)).nav_menu };
+  const next = { ...normalizePreferences(normalizedInput), revision: crypto.randomUUID() };
   const value = JSON.stringify(next);
   // Compare the revision within the write, including the first two concurrent editors.
   const result = await db
