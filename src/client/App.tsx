@@ -8,6 +8,8 @@ import {
   Inbox,
   Mail,
   HandCoins,
+  CreditCard,
+  Coins,
   Webhook,
   QrCode,
   Settings,
@@ -103,6 +105,10 @@ const MailboxView = lazy(() =>
   import('./views/MailboxView').then((m) => ({ default: m.MailboxView })),
 );
 const DebtsView = lazy(() => import('./views/DebtsView'));
+const CreditCardsView = lazy(() =>
+  import('./views/CreditCardsView').then((m) => ({ default: m.CreditCardsView })),
+);
+const PreciousAssetsView = lazy(() => import('./views/PreciousAssetsView'));
 const WebhooksView = lazy(() =>
   import('./views/WebhooksView').then((m) => ({ default: m.WebhooksView })),
 );
@@ -169,6 +175,8 @@ export type ActiveTab =
   | 'parser'
   | 'mailbox'
   | 'debts'
+  | 'creditcards'
+  | 'precious'
   | 'webhooks'
   | 'mcp'
   | 'settings';
@@ -185,6 +193,8 @@ const VALID_TABS: readonly ActiveTab[] = [
   'parser',
   'mailbox',
   'debts',
+  'creditcards',
+  'precious',
   'webhooks',
   'mcp',
   'settings',
@@ -202,6 +212,8 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   parser: { label: 'Quy tắc tách tin', shortDesc: 'Tạo và kiểm tra quy tắc nhận biết giao dịch trong thông báo ngân hàng' },
   mailbox: { label: 'Hộp thư đến', shortDesc: 'Đọc lại email ngân hàng và thư xác nhận vừa gửi vào' },
   debts: { label: 'Sổ vay nợ', shortDesc: 'Theo dõi khoản cho vay, đi vay và lịch trả nợ' },
+  creditcards: { label: 'Thẻ tín dụng', shortDesc: 'Theo dõi hạn mức, kỳ sao kê và trả góp' },
+  precious: { label: 'Sổ tài sản', shortDesc: 'Ghi sổ vàng, bạc và ngoại tệ bằng tay' },
   webhooks: { label: 'Báo đơn tự động', shortDesc: 'Gửi báo đơn tự động và kết nối phần mềm bán hàng' },
   mcp: { label: 'Trợ lý AI quản lý', shortDesc: 'Cho phép trợ lý AI xem sổ thu chi, kiểm tra đơn & tạo mã QR' },
   settings: {
@@ -620,6 +632,8 @@ function WorkspaceShell() {
         { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'debts', label: 'Sổ vay nợ', icon: <HandCoins size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'webhooks', label: 'Báo đơn tự động', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'creditcards', label: 'Thẻ tín dụng', icon: <CreditCard size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'precious', label: 'Sổ tài sản', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
       ],
     },
     {
@@ -971,6 +985,8 @@ function WorkspaceShell() {
                 onOpenSettings={(section) => openSettings(section)}
               />
             )}
+            {tab === 'creditcards' && enabled(prefs, tab) && <CreditCardsView />}
+            {tab === 'precious' && enabled(prefs, tab) && <PreciousAssetsView />}
             {tab === 'webhooks' && <WebhooksView refreshTrigger={refreshTick} />}
             {tab === 'mcp' && (
               <McpControlView

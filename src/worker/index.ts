@@ -1,3 +1,5 @@
+import { creditCardsRequest } from './credit-cards-db';
+import { preciousRequest } from './precious';
 import { publicEndpoint } from './direct-webhooks';
 import { iphoneAdmin, iphoneIngress } from './iphone-devices';
 import { STAFF_COOKIE, STAFF_TTL_SECONDS, staffAdminRequest, staffRequest } from './staff-accounts';
@@ -1979,6 +1981,20 @@ async function handleVisionVerifyReceipt(params: {
       path, method, body: method === 'POST' ? await readJsonBody(request, 8192) : {},
     });
     return json(data, status);
+  }
+
+  if (path === '/api/credit-cards' || path === '/api/precious') {
+    const cards = path === '/api/credit-cards';
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu khác nguồn.' }, 403);
+    }
+    if (!enabled(await readPreferences(env.DB), cards ? 'creditcards' : 'precious')) {
+      return json({ error: 'Tính năng chưa bật trong Cài đặt.' }, 403);
+    }
+    const [status, result] = cards
+      ? await creditCardsRequest(env.DB, method, method === 'POST' ? await readJsonBody(request, 16_384) : {})
+      : await preciousRequest(env.DB, { method, body: method === 'PUT' ? await readJsonBody(request, 8_192) : {} });
+    return json(result, status, { 'Cache-Control': 'no-store' });
   }
 
   if (path === '/api/preferences') {
