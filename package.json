@@ -1,6 +1,6 @@
 {
   "name": "pay-personal",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "license": "MIT",
   "description": "Personal Payment Gateway on Cloudflare Workers (Email Routing + Webhook Ingest + SePay-Compatible Outbound Dispatcher + VietQR + React Admin UI)",

@@ -81,9 +81,8 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
     ) as { version: string };
     expect(APP_VERSION).toBe(pkg.version);
-    expect(APP_VERSION).toBe('1.6.0');
-    expect(isNewerSemver('1.5.0', APP_VERSION)).toBe(true);
-    expect(isNewerSemver(APP_VERSION, 'v1.6.0')).toBe(false);
+    expect(isNewerSemver('1.6.0', APP_VERSION)).toBe(true);
+    expect(isNewerSemver(APP_VERSION, 'v' + APP_VERSION)).toBe(false);
 
     expect(isNewerSemver('1.2.0', 'v1.3.0')).toBe(true);
     expect(isNewerSemver('1.2.0', '1.10.0')).toBe(true);
@@ -100,6 +99,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     const unauth = await worker.fetch(new Request('https://pay.example.com/api/system/version'), env);
     expect(unauth.status).toBe(401);
 
+    const nextVersion = APP_VERSION.replace(/\d+$/, (patch) => String(Number(patch) + 1));
     let githubCalls = 0;
     const origFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -108,8 +108,8 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
         githubCalls += 1;
         return new Response(
           JSON.stringify({
-            tag_name: 'v1.6.1',
-            name: 'Pay Personal v1.6.1',
+            tag_name: 'v' + nextVersion,
+            name: 'Pay Personal v' + nextVersion,
             body: '### Mới\n- Web Push',
             html_url: 'https://evil.example/phish',
             draft: false,
@@ -139,7 +139,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       };
     };
     expect(json1.data.current_version).toBe(APP_VERSION);
-    expect(json1.data.latest_version).toBe('1.6.1');
+    expect(json1.data.latest_version).toBe(nextVersion);
     expect(json1.data.update_available).toBe(true);
     expect(json1.data.release_url).toBe('https://github.com/ptn1411/pay-personal/releases');
     expect(json1.data.cached).toBe(false);
@@ -153,7 +153,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     );
     const json2 = (await res2.json()) as { data: { cached: boolean; latest_version: string } };
     expect(json2.data.cached).toBe(true);
-    expect(json2.data.latest_version).toBe('1.6.1');
+    expect(json2.data.latest_version).toBe(nextVersion);
     expect(githubCalls).toBe(1);
 
     // ?force=1 bypasses cache and enforces 6/60s rate limit per IP
@@ -187,7 +187,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
         return new Response('Not Found', { status: 404 });
       }
       if (u === 'https://raw.githubusercontent.com/ptn1411/pay-personal/main/package.json') {
-        return new Response(JSON.stringify({ version: '1.6.1' }), {
+        return new Response(JSON.stringify({ version: nextVersion }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -203,7 +203,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     const pkgFallbackJson = (await pkgFallbackRes.json()) as {
       data: { latest_version: string; update_available: boolean; source: string };
     };
-    expect(pkgFallbackJson.data.latest_version).toBe('1.6.1');
+    expect(pkgFallbackJson.data.latest_version).toBe(nextVersion);
     expect(pkgFallbackJson.data.update_available).toBe(true);
     expect(pkgFallbackJson.data.source).toBe('github_package_json');
 
