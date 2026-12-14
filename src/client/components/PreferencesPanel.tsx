@@ -86,7 +86,11 @@ export function PreferencesPanel({
   const [width, setWidth] = useState(375);
   const heading = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if (focusShortcuts) heading.current?.scrollIntoView?.({ block: 'start' });
+    // The shop header and settings tabs can push every switch below the
+    // sticky mobile save bar. Start at the editor, not the top of the shop.
+    if (focusShortcuts || window.matchMedia?.('(max-width: 780px)').matches) {
+      heading.current?.scrollIntoView?.({ block: 'start' });
+    }
   }, [focusShortcuts]);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(-1);
