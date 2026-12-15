@@ -4,7 +4,7 @@
 
 Có **43 ảnh**. Chọn tên màn hình để xem ở kích thước gốc.
 
-[Trở về dự án](../../README.md) · [18 hướng dẫn tích hợp](../integrations/README.md)
+[Trở về dự án](../../README.md) · [19 hướng dẫn tích hợp](../integrations/README.md)
 
 | STT | Màn hình |
 |---:|---|

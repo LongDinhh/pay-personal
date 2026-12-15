@@ -1,6 +1,6 @@
 # Pay Personal: cài đặt và vận hành
 
-[Trang chính](../README.md) · [18 hướng dẫn tích hợp](integrations/README.md) · [Phạm vi từng kết nối](platform-integrations.md)
+[Trang chính](../README.md) · [19 hướng dẫn tích hợp](integrations/README.md) · [Phạm vi từng kết nối](platform-integrations.md)
 
 Các lệnh bên dưới chạy từ thư mục gốc của dự án. Chọn phần phù hợp, không chạy tất cả theo thứ tự.
 
@@ -283,7 +283,7 @@ Các lớp bảo vệ mặc định:
 ```text
 pay-personal/
 ├── migrations/              # D1 SQLite schema migrations
-├── docs/integrations/       # 18 hướng dẫn tích hợp hiển thị trên giao diện
+├── docs/integrations/       # 19 hướng dẫn tích hợp hiển thị trên giao diện
 ├── integrations/            # Bộ nhận webhook cho lập trình viên
 ├── plugins/                 # Plugin và công cụ đối soát cho cửa hàng
 ├── src/
