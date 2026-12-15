@@ -1,8 +1,12 @@
 # NukeViet Shops: thanh toán đơn hàng qua Wallet
 
-**Bản thử nghiệm cho Shops 4.6.00 và Wallet 4.6.00.** Khách đã đăng nhập mở VietQR ở thẻ mới, quay lại thẻ cửa hàng và bấm **Kiểm tra thanh toán**. Máy chủ mới là nơi xác minh tiền đã nhận. Không có kiểm tra nền; đóng trang sẽ không tự cập nhật đơn.
+**Bản thử cho NukeViet Shops và Wallet 4.6.00.** Cổng `paypersonal` chỉ dùng cho đơn Shops của thành viên đăng nhập. Không dùng để nạp ví. Không có tác vụ nền tự cập nhật đơn.
 
-Đây là cổng `paypersonal` của Wallet dành riêng cho đơn Shops, không phải chức năng nạp ví. Đã kiểm tra ngoại tuyến bằng dữ liệu giả lập, chưa chạy trên NukeViet và MySQL thật.
+## Bắt đầu nhanh
+
+1. **Cài cổng:** bật thanh toán trực tuyến trong Shops, thêm tiền tệ VND vào Wallet, chép năm tệp và khai báo cấu hình máy chủ.
+2. **Đặt đơn:** thành viên đăng nhập, chọn **Pay Personal · Shops** ở Wallet, bấm **Mở mã VietQR** và giữ thẻ cửa hàng.
+3. **Cập nhật đơn:** quay lại thẻ cửa hàng và bấm **Kiểm tra thanh toán**. Đối chiếu cả giao dịch Wallet lẫn đơn Shops. Chỉ mở mã QR hay đóng thẻ sẽ không tự cập nhật.
 
 ## 1. Kiểm tra cửa hàng và quyền cần có
 
@@ -10,7 +14,7 @@
 - Cần quyền quản trị Shops và Wallet, xem đơn và giao dịch, chép tệp vào máy chủ và đặt biến môi trường cho PHP. Phía Pay Personal cần quyền quản lý tài khoản nhận, cấp khóa và xem Link thu tiền.
 - Dùng đồng thời hai mô-đun với tên mặc định `shops`, `wallet` và các bảng cùng tiền tố hệ thống. Không dùng hướng dẫn này cho mô-đun đã đổi tên hoặc bản cũ có cơ chế thanh toán riêng.
 - Cần PHP 8.1+ 64-bit có cURL, SimpleXML và chứng chỉ CA hợp lệ, MySQL/MariaDB hỗ trợ `GET_LOCK` và `RELEASE_LOCK`. Đồng bộ giờ hai máy chủ. Cửa hàng và Pay Personal đều cần HTTPS. Kiểm tra `NV_MY_DOMAIN` trỏ đúng tên miền HTTPS của cửa hàng.
-- Trong cấu hình Shops, bật **Cho phép thanh toán trực tuyến với các cổng đã tích hợp**. Không bật **Kích hoạt chức năng đặt hàng không giới hạn số lượng sản phẩm** vì tùy chọn này làm thanh toán trực tuyến mất tác dụng. Kiểm tra Wallet đã hoạt động trước khi thêm cổng.
+- Trong cấu hình Shops, bật **Cho phép thanh toán trực tuyến với các cổng đã tích hợp**. Không bật **Kích hoạt chức năng đặt hàng không giới hạn số lượng sản phẩm** vì tùy chọn này làm thanh toán trực tuyến mất tác dụng. Trong quản trị, vào **Wallet → Quản lý tiền tệ → Thêm loại tiền tệ** và thêm VND nếu chưa có. Kiểm tra Wallet đã hoạt động trước khi thêm cổng.
 
 ## 2. Tạo khóa tại Pay Personal
 
@@ -43,8 +47,16 @@ PPNV_ORDER_KEY=
 ```
 
 3. Dùng tên miền HTTPS chữ thường, không cổng, đường dẫn hay dấu gạch chéo cuối. Số tài khoản là chuỗi 4–30 chữ số. Nạp lại cấu hình PHP theo quy trình máy chủ. Chỉ kiểm tra biến đã có hay chưa, không in giá trị khóa.
-4. Mở quản trị **Wallet → Cổng thanh toán**. Ở **Các cổng thanh toán khả dụng khác chưa tích hợp**, tìm **Pay Personal · Shops**, chọn **Tích hợp**. Kiểm tra cổng đã nằm trong danh sách đã tích hợp, kích hoạt và lưu. Trường nhắc cấu hình máy chủ không phải ô nhận khóa.
+4. Mở quản trị **Wallet → Cổng thanh toán**. Ở **Các cổng thanh toán khả dụng khác chưa tích hợp**, tìm **Pay Personal · Shops**, chọn **Tích hợp**. Kiểm tra cổng đã nằm trong danh sách đã tích hợp, kích hoạt và lưu. Mục **Biến môi trường PHP (chỉ tham khảo)** không phải nơi dán khóa.
 5. Chỉ dùng VND. Để phí theo phần trăm và phí cố định bằng 0, không đổi tiền. Kiểm tra tổng phải trả tại Shops, số tiền của đơn Wallet và số cần chuyển luôn giống nhau.
+
+Xem thêm [cách dùng QR và kiểm tra trạng thái trên điện thoại](./public-checkout.md).
+
+## Kiểm tra an toàn
+
+- Dùng đúng tài khoản thành viên tạo đơn. Không chia sẻ liên kết trả về vì liên kết gắn với phiên đăng nhập.
+- Tại **Thanh toán đơn hàng**, so sánh **Tổng đơn hàng**, **Nội dung chuyển khoản** và hạn QR theo giờ Việt Nam. Trên điện thoại, mở mục **Chỉ có một điện thoại?**. Không thử chuyển tiền thật.
+- **Kiểm tra thanh toán** yêu cầu máy chủ đối chiếu khoản thu, không phải nút tự khai đã trả. Khi chưa trả, đơn phải còn chờ. Cùng một khoản thu không được cộng hai lần.
 
 ## 4. Thử thanh toán từ đầu đến cuối
 
@@ -62,12 +74,13 @@ Nút kiểm tra gửi mã gắn với phiên về Wallet. Máy chủ đối chi�
 
 ## 5. Khi kết quả không như mong đợi
 
+- **“Hệ thống không hỗ trợ thanh toán loại tiền VND”:** thêm VND tại Wallet → Quản lý tiền tệ, kiểm tra lại tiền tệ của đơn và phí bằng 0.
 - **Không thấy Wallet khi đặt hàng:** kiểm tra thiết lập thanh toán trực tuyến, tùy chọn số lượng không giới hạn và tên mô-đun. Nếu Wallet có nhưng thiếu Pay Personal, kiểm tra đủ năm tệp, SimpleXML và danh sách cổng chưa tích hợp.
 - **Không mở được QR:** kiểm tra phiên đăng nhập, chủ đơn, tiền tệ, phí, số tiền, hai khóa và tên miền. Liên kết hết hạn, nhận một phần hoặc đã có giao dịch sẽ không hiện QR toàn giá. Không yêu cầu chuyển thêm.
 - **Mất thẻ hoặc đổi trình duyệt:** mở lại đúng đơn đang chờ, đăng nhập lại nếu cần và kiểm tra từ trang mới. Không sao chép địa chỉ trả về hoặc mã phiên cho người khác.
 - **Pay Personal đã nhận nhưng Shops chưa cập nhật:** đối chiếu cả giao dịch Wallet trước khi thử lại. Nếu Wallet đã hoàn tất mà Shops chưa nhận phản hồi, chuyển người quản trị rà soát thay vì tạo giao dịch mới.
 
-## 6. Giới hạn, đổi khóa và gỡ cổng
+## 6. Tắt cổng, đổi khóa và gỡ
 
 Không hỗ trợ khách vãng lai, nạp ví, quy đổi, tự hoàn tiền hoặc tự kiểm tra khi đóng trình duyệt. Khóa cơ sở dữ liệu chỉ ngăn các lượt xác nhận đồng thời của cổng này trên cùng đơn Wallet. Hai lần cập nhật của Wallet và lượt chuyển tiếp về Shops không phải một thao tác duy nhất, cũng không khóa phương thức khác. Khoản thiếu, dư, trễ hoặc đơn thay đổi phải được rà soát thủ công.
 

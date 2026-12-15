@@ -2,19 +2,28 @@
 
 Trên trang quản trị chọn **Báo đơn tự động → Hướng dẫn tích hợp** và tìm theo tên nền tảng. Mỗi bài dưới đây nêu quyền cần có, cách kiểm tra và giới hạn trước khi dùng. Xem thêm [bảng phạm vi tích hợp](../platform-integrations.md) để phân biệt plugin, kết nối trực tiếp, công cụ chỉ đọc và tính năng chưa có.
 
-## Cửa hàng và hóa đơn
+Khách chỉ có một điện thoại? Mở [Trang thanh toán VietQR](./public-checkout.md) để xem cách tải ảnh, dùng QR, kiểm tra tiền nhận và quay lại đơn trên shop.
+
+## Chọn cách xác nhận đơn
+
+| Cửa hàng | Cần cài gì? | Khi nào đơn cập nhật? |
+|---|---|---|
+| [WooCommerce](./woocommerce.md) | ZIP Pay Personal + mẫu v1 + HMAC | WooCommerce nhận webhook có chữ ký, kiểm tra rồi ghi nhận khoản thu. |
+| [LearnPress](./learnpress.md) | Plugin WordPress + khóa API `PAYLP1` | WP-Cron kiểm tra định kỳ. Xác nhận cả quyền học của đúng tài khoản. |
+| [NukeViet Shops](./nukeviet.md) | Cổng Wallet + VND + khóa API `PAYNV1` | Thành viên quay lại thẻ cửa hàng, bấm **Kiểm tra thanh toán**. |
+| [Botble Shofy](./botble.md) | Plugin + khóa API + lịch chạy Artisan | Lệnh `pay-personal:reconcile` kiểm tra đơn. Chưa xác minh trên shop có giấy phép. |
+| [EzyPlatform](./ezyplatform.md) | Ecommerce + EzyPayment, dịch vụ SEPAY | EzyPayment nhận webhook tương thích SePay. Không có plugin Pay Personal riêng. |
+
+**Trước khi bật:** dùng shop thử riêng, một nguồn báo tiền, dữ liệu giả và không chuyển tiền thật. Trang QR, ảnh biên lai hay HTTP 200 không đủ để xác nhận đơn. Đối chiếu đúng đơn, đúng khoản thu và kiểm tra không ghi trùng. Nếu chưa có nguồn giao dịch giả lập cô lập, dừng ở bước tạo đơn chờ.
+
+## Cửa hàng và hóa đơn khác
 
 | Hướng dẫn | Công việc |
 |---|---|
-| [WooCommerce](./woocommerce.md) | Cài cổng VietQR và kiểm tra webhook cập nhật đơn. |
 | [LadiPage Ecom Store](./ladipage.md) | Gửi khoản vào đúng mã một lần, kiểm tra kết quả ở cửa hàng. |
-| [LearnPress](./learnpress.md) | Thử thanh toán một lần và kiểm tra quyền vào khóa học. |
 | [Haravan](./haravan.md) | Đọc đơn, tạo liên kết thu tiền và đối chiếu thủ công. |
 | [Sapo Web](./sapo.md) | Kiểm tra đơn chuyển khoản, không tự ghi tiền vào shop. |
 | [Shopify](./shopify.md) | Đọc đơn qua Admin GraphQL và đối chiếu thủ công. |
-| [Botble Shofy](./botble.md) | Thử trang thu tiền và chạy đối soát bằng Artisan. |
-| [NukeViet Shops](./nukeviet.md) | Kiểm tra thanh toán đơn đã đăng nhập qua Wallet, không nạp ví. |
-| [EzyPlatform](./ezyplatform.md) | Chuẩn bị môi trường Ecommerce và SDK; chưa có plugin. |
 | [Callio](./callio.md) | Đọc đơn VND được chỉ định và đối chiếu thủ công. |
 | [HostBill](./hostbill.md) | Đọc hóa đơn và kiểm tra khoản thu, không tự cấp dịch vụ. |
 

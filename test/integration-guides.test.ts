@@ -5,9 +5,9 @@ import { guides, GuideIndex, loadGuide } from '../src/client/views/IntegrationGu
 import { GuideArticle } from '../src/client/views/GuideArticle';
 
 describe('Integration guides', () => {
-  it('links to all 18 distinct guides and labels platform limits', () => {
+  it('links to all 19 distinct guides and labels platform limits', () => {
     const page = renderToStaticMarkup(createElement(GuideIndex));
-    expect(new Set(guides.map(g => g.slug)).size).toBe(18);
+    expect(new Set(guides.map(g => g.slug)).size).toBe(19);
     for (const { slug } of guides) expect(page).toContain('href="#webhooks?guide=' + slug + '"');
     expect(page).toContain('Chỉ đọc tại shop');
     expect(page).toContain('Chưa có plugin');

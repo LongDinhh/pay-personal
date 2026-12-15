@@ -1,6 +1,12 @@
 # LearnPress: thu học phí một lần bằng VietQR
 
-**Pay Personal for LearnPress 0.1.0 · Bản thử nghiệm.** Học viên mở trang thanh toán Pay Personal. WordPress định kỳ kiểm tra kết quả từ máy chủ, rồi yêu cầu LearnPress hoàn tất đơn. Không cần WooCommerce hay webhook. Đã kiểm tra với dữ liệu và các thành phần giả lập, chưa chạy trên WordPress và LearnPress thật.
+**Pay Personal for LearnPress 0.2.0 · Bản thử.** Học viên mở trang thanh toán Pay Personal. WordPress kiểm tra khoản thu bằng WP-Cron để LearnPress hoàn tất đơn. Không cần WooCommerce hay webhook.
+
+## Bắt đầu nhanh
+
+1. **Cài cổng:** tạo khóa API riêng có tiền tố `PAYLP1`, khai báo bốn hằng trên máy chủ rồi kích hoạt plugin trong WordPress.
+2. **Bật lịch:** đặt WP-Cron chạy đều, kiểm tra cấu hình và bật cổng ở **LearnPress → Cài đặt → Thanh toán → Pay Personal**.
+3. **Thử một khóa học:** học viên đăng nhập, chọn **Chuyển khoản VietQR** rồi **Tạo đơn và mở VietQR**. Sau khi thử, quay lại **Hồ sơ → Đơn hàng (My Orders)**. Kiểm tra cả đơn và quyền vào khóa học.
 
 ## 1. Chuẩn bị website học thử
 
@@ -32,19 +38,29 @@ define( 'PPLP_ACCOUNT', '0012345678' );
 4. Kích hoạt **Pay Personal for LearnPress** trong WordPress. Mở **LearnPress → Cài đặt → Thanh toán → Pay Personal**, chọn **Bật Pay Personal** và lưu. Nếu hiện “Chưa đủ cấu hình”, sửa bốn hằng trước khi tiếp tục.
 5. Trên site thử ít lượt truy cập, nhờ quản trị máy chủ kích hoạt WP-Cron mỗi phút theo quy trình của hosting. Nếu đã có lịch riêng, kiểm tra lịch đó thay vì tạo thêm. Tác vụ của plugin là `pplp_check_payment`, chỉ xuất hiện sau khi đơn đã gắn liên kết.
 
+Xem thêm [cách dùng QR và kiểm tra trạng thái trên điện thoại](./public-checkout.md).
+
+## Kiểm tra an toàn
+
+- Mở trang quản trị cổng. Dòng **Đã có cấu hình máy chủ** chỉ cho biết các giá trị hợp lệ về hình thức, không xác minh kết nối, quyền khóa hay lần chạy lịch gần nhất.
+- Dùng học viên chưa có quyền học. Đơn chưa thanh toán không được mở nội dung trả phí. Đơn hoàn tất phải mở đúng khóa cho đúng người, không cấp lặp.
+- **Pay đã nhận đủ tiền** chưa có nghĩa là học viên đã được cấp quyền. Không yêu cầu chuyển thêm trong lúc chờ WP-Cron.
+
 ## 4. Tạo đơn mẫu và kiểm tra quyền học
 
-1. Dùng tài khoản học viên thử chưa có quyền học. Mở khóa học giá 150.000 ₫, vào thanh toán và chọn **Chuyển khoản VietQR (Pay Personal)**. Kiểm tra LearnPress tạo một đơn chờ thanh toán.
+1. Dùng tài khoản học viên thử chưa có quyền học. Mở khóa học giá 150.000 ₫, vào thanh toán và chọn **Chuyển khoản VietQR** rồi bấm **Tạo đơn và mở VietQR**. Kiểm tra LearnPress tạo một đơn chờ thanh toán.
 2. Trên trang Pay Personal, đối chiếu tên miền, tài khoản nhận, số tiền và mã bắt đầu bằng `PAYLP1`. Liên kết có hiệu lực 30 phút. Trong **Link thu tiền** của Pay Personal, tìm đúng mã vừa hiển thị, không tự tạo liên kết thứ hai.
-3. Quay lại website học bằng tay. Không có chuyển hướng tự động. Khi chưa có tiền, đơn vẫn chờ và học viên không được mở nội dung trả phí. Không dùng trang hoàn tất hay ảnh QR để kết luận đã thanh toán.
+3. Quay lại website học bằng tay. Trong **Hồ sơ → Đơn hàng (My Orders)**, mở đơn vừa tạo rồi bấm **Kiểm tra thanh toán**. Khi chưa có tiền và QR còn hạn, chủ đơn đăng nhập có thể chọn **Mở lại VietQR (tab mới)**. Không chuyển nếu đã thanh toán. Khi chưa có tiền, đơn vẫn chờ và học viên không được mở nội dung trả phí. Không dùng trang hoàn tất hay ảnh QR để kết luận đã thanh toán.
 4. Nếu có bộ dữ liệu thử khép kín với các tình huống đã đối soát, kiểm tra trường hợp nhận đủ đúng hạn. Lần kiểm tra đầu được lên lịch sau khoảng một phút, các lần tiếp theo cách khoảng hai phút. Sau 30 phút, lịch giãn thành mười phút cho đơn còn cần kiểm tra, tối đa 24 giờ tính từ lần tạo đầu. Đây là lịch dự kiến, không phải cam kết thời gian cập nhật.
 5. Vào **LearnPress → Đơn hàng**. Khi API báo `paid`, số nhận đúng tổng, còn thiếu 0, giao dịch khớp và thời gian hợp lệ, plugin gọi `LP_Order::payment_complete`. Xác nhận đơn **Hoàn thành**, đúng học viên có quyền học, không có lần cấp trùng. Kiểm tra email trong hộp thư thử nếu đã bật thông báo. Nếu không có nguồn thử phù hợp, chỉ ghi nhận đã kiểm tra bước tạo đơn và QR.
+
+6. Đăng nhập lại với tài khoản học viên. Khi thấy **Đơn đã hoàn thành**, kiểm tra nút **Vào khóa học** và thử mở một bài trả phí. Nếu LearnPress còn yêu cầu **Ghi danh (Enroll)**, hoàn tất bước này. Nếu thiếu quyền, giữ mã đơn để đối chiếu.
 
 ### Kiểm tra trường hợp khác
 
 - Với khoản thiếu, khóa học chưa mở và plugin không hiện lại QR toàn giá. Việc thử lại cùng đơn dùng mã cũ. Phản hồi tạo trùng 409 chỉ khiến máy chủ đọc lại liên kết, không xác nhận đã trả.
 - Khi có khoản dư, hết hạn, nộp trễ hoặc đơn đã hủy, đối chiếu thủ công. Hủy đơn LearnPress không hủy liên kết Pay Personal. Không có tự hoàn tiền hoặc tự mở lại đơn.
-- Plugin không thêm điều kiện bắt buộc đăng nhập riêng. Việc cho khách mua và cách gắn người học do LearnPress quản lý; chưa xác minh luồng khách vãng lai.
+- Plugin không thêm điều kiện bắt buộc đăng nhập riêng. Việc cho khách mua và cách gắn người học do LearnPress quản lý. Chỉ chủ đơn đăng nhập mới kiểm tra và mở lại mã từ trang đơn; không dùng tính năng này cho khách vãng lai hoặc đơn nhóm.
 
 ## 5. Khắc phục khi đơn còn chờ
 
@@ -52,7 +68,7 @@ define( 'PPLP_ACCOUNT', '0012345678' );
 - **Đã thấy tiền nhưng chưa mở khóa học:** dò mã trong Link thu tiền và đơn LearnPress. Kiểm tra lịch `pplp_check_payment`, quyền `links:read`, ngân hàng, tiền tố và giờ hệ thống. Kỹ thuật viên có thể xem mã trong metadata `_pplp_receipt_v1` và thời điểm lỗi gần nhất ở `_pplp_last_check_failed_at` nếu có. Không sửa các trường này để chạy lại.
 - **Đổi tên miền hoặc tài khoản giữa chừng:** đơn đã gắn với website, mã đơn, tổng tiền và tài khoản ban đầu. Dừng nhận đơn mới và đối chiếu các liên kết cũ. Không yêu cầu học viên trả lại.
 
-## 6. Đổi khóa, tắt hoặc gỡ
+## 6. Tắt cổng, đổi khóa hoặc gỡ
 
 1. Bỏ chọn **Bật Pay Personal** để chặn lượt thanh toán mới. Giữ plugin, cấu hình và WP-Cron hoạt động trong lúc đối soát các đơn cũ.
 2. Khi đổi khóa định kỳ, tạo khóa mới cùng ngân hàng, tiền tố và hai quyền ban đầu. Thay biến môi trường cho máy chủ web và tiến trình lịch, nạp lại cấu hình và kiểm tra một đơn mẫu. Sau đó dùng **Thu hồi & Xóa** cho khóa cũ. Nếu lộ khóa, thu hồi ngay và rà soát trước khi mở lại.

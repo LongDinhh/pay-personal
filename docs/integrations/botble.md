@@ -1,6 +1,12 @@
 # Botble Shofy: tạo mã VietQR và đối soát bằng Artisan
 
-**Pay Personal VietQR (staging) 0.1.0 · Chỉ dành cho shop thử.** Khách mở trang Pay Personal, còn máy chủ Botble chạy lệnh kiểm tra khoản thu. Đã kiểm tra ngoại tuyến bằng các thành phần giả lập. Chưa xác minh cài đặt, giao diện, cơ sở dữ liệu hay cập nhật đơn trên bản Shofy có bản quyền.
+**Pay Personal VietQR 0.1.0 · Chỉ dành cho shop thử.** Khách mở trang Pay Personal. Máy chủ Botble chạy lệnh Artisan để xác nhận khoản thu. Đã kiểm tra độc lập mã xử lý và giao diện mẫu, chưa xác minh cài đặt, thanh toán hay cập nhật đơn trên Shofy có bản quyền.
+
+## Bắt đầu nhanh
+
+1. **Cài cổng:** chuẩn bị bản Shofy thử có giấy phép, bật Payment và Ecommerce, thiết lập khóa API có tiền tố riêng. Cài plugin và kiểm tra bảng liên kết.
+2. **Bật phương thức:** kiểm tra năm dòng cấu hình ở **Settings → Payment → Payment methods → Pay Personal**. Lưu, mở lại để kiểm tra.
+3. **Thử một đơn:** khách đăng nhập tạo đơn VND. Chạy lệnh đối soát theo ID đơn nội bộ. Kiểm tra bản ghi thanh toán rồi mới đặt lịch chạy định kỳ. Không có webhook tự cập nhật.
 
 ## 1. Kiểm tra điều kiện trước khi cài
 
@@ -49,6 +55,14 @@ php artisan migrate --path=platform/plugins/pay-personal-botble/database/migrati
 
 6. Đặt `PP_BOTBLE_ENABLED=true`, làm mới bộ nhớ đệm cấu hình theo quy trình của shop. Vào **Settings → Payment → Payment methods → Pay Personal**, bật phương thức và lưu. Đặt phí cố định và phí theo phần trăm bằng 0 nếu bản cài có các ô này. Kiểm tra tiền tệ của ứng dụng là VND.
 
+Xem thêm [cách dùng QR và kiểm tra trạng thái trên điện thoại](./public-checkout.md).
+
+## Kiểm tra an toàn
+
+- Mở lại phương thức, kiểm tra **Tích hợp thanh toán**, **Bảng liên kết đơn**, **Tiền tệ VND**, **Cấu hình máy chủ**, **Bật tại cửa hàng**. Nếu thấy **Cần kiểm tra**, sửa mục tương ứng. Trạng thái **Đạt** không chứng minh API, tài khoản hoặc lịch đã hoạt động.
+- Ở bước chọn cổng, đối chiếu tên miền đích và hạn 30 phút. Nếu đã chuyển, không yêu cầu khách thanh toán lại khi chưa thấy kết quả.
+- Lệnh Artisan có thể ghi nhận thanh toán. Dùng đúng ID của đơn trên shop thử, kiểm tra trước khi chạy. Đối chiếu đúng một thanh toán trên đơn thay vì chỉ nhìn dòng kết quả.
+
 ## 4. Đặt đơn và kiểm tra từ máy chủ
 
 1. Đăng nhập bằng tài khoản khách thử. Đặt một đơn 150.000 ₫ và chọn **Pay Personal · Chuyển khoản VietQR**. Kiểm tra chuyển đến đúng tên miền, đường dẫn dạng `/pay/{slug}`, tài khoản, số tiền và mã đơn. Liên kết có hạn 30 phút.
@@ -77,7 +91,7 @@ php artisan pay-personal:reconcile
 - **processing kéo dài:** kiểm tra mã `ppb-` và bản ghi thanh toán của đơn trước khi can thiệp. Không gọi lại hook vì tác vụ gửi email hay xử lý đơn có thể đã chạy.
 - **done:** đã kiểm tra lại thanh toán và liên kết với đơn. Không kết luận chỉ từ thông báo trên trình duyệt.
 
-## 6. Đổi khóa, dừng và gỡ
+## 6. Tắt cổng, đổi khóa và gỡ
 
 1. Khi đổi khóa, giữ nguyên địa chỉ, ngân hàng, tài khoản và tiền tố. Cấp khóa mới cùng quyền, cập nhật cả web và CLI, nạp lại cấu hình, thử đọc một đơn mẫu rồi **Thu hồi & Xóa** khóa cũ. Nếu nghi lộ, thu hồi ngay.
 2. Trước khi dừng, ngăn tạo đơn mới ở shop thử nhưng giữ phương thức và lịch còn hoạt động để xử lý đơn chờ. Tắt phương thức hoặc biến bật sẽ làm lệnh đối soát ngừng hoạt động.
