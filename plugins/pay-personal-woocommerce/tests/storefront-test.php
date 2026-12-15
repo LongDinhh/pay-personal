@@ -192,6 +192,9 @@ $early = hook_page('woocommerce_before_thankyou');
 check(substr_count($early, 'data-field="amount"') === 1
     && strpos($early, 'data-field="amount"') < strpos($early, 'data-ppwc-qr')
     && strpos($early, 'data-ppwc-timer') < strpos($early, 'data-ppwc-qr'), 'One amount and timer before QR');
+check(str_contains($early, 'id="ppwc-payment"') && str_contains($early, 'lang="vi"')
+    && str_contains($early, 'data-ppwc-refresh') && str_contains(email(true), $order->key . '#ppwc-payment'),
+    'Panel anchor and email shortcut; read-only refresh in active state');
 check(hook_page('woocommerce_thankyou_pay_personal') === '', 'Late fallback does not render a duplicate');
 check(str_contains(email(), 'Xem lại thanh toán') && str_contains(email(true), 'PP0000000042123456') && !str_contains(email(true), '<a'), 'Both email formats');
 check(email(false, true) === '' && email(false, false, 'customer_processing_order') === '', 'No unrelated emails');
@@ -217,6 +220,7 @@ $order->meta['_ppwc_expires_at'] = time();
 check($route['callback']($valid)->data['state'] === 'expired' && email(true) === '', 'Server expiry');
 $order->status = 'processing';
 check($route['callback']($valid)->data['state'] === 'paid' && str_contains(page(), 'Đã thanh toán') && email() === '', 'Woo paid, no further transfer');
+check(!str_contains(page(), 'data-ppwc-refresh') && !str_contains(page(), 'data-ppwc-details'), 'No payment tools on paid page');
 $order->gateway = 'cod';
 check(page() === '' && $route['permission_callback']($valid) instanceof WP_Error, 'Different gateway');
 $other_options = [

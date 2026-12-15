@@ -190,7 +190,7 @@ final class PPWC_Storefront {
     private static function render_field(string $id, array $field): void {
         [$label, $value, $copy] = $field;
         ?>
-        <div class="ppwc-field">
+        <div class="ppwc-field ppwc-<?php echo esc_attr($id); ?>">
             <dt><?php echo esc_html($label); ?></dt>
             <dd>
                 <strong data-field="<?php echo esc_attr($id); ?>"><?php echo esc_html((string) $value); ?></strong>
@@ -236,13 +236,13 @@ final class PPWC_Storefront {
         $message = match ($name) {
             'paid' => 'Cửa hàng đã ghi nhận thanh toán. Bạn không cần chuyển thêm.',
             'waiting' => $wallet ? 'Mở đúng ứng dụng ví, kiểm tra người nhận và ghi mã đơn nếu có ô lời nhắn. Cửa hàng xác nhận thủ công. Không chuyển lại khi chờ.'
-                : 'Quét VietQR hoặc sao chép thông tin để chuyển. Kiểm tra tên người nhận.',
+                : 'Quét VietQR hoặc sao chép bên dưới. Kiểm tra tên người nhận trước khi chuyển.',
             'partial' => 'Chỉ chuyển số tiền còn thiếu và giữ nguyên nội dung chuyển khoản.',
             'checking' => 'Vui lòng đợi xác nhận của cửa hàng. Không chuyển thêm tiền.',
             default => 'Không chuyển thêm tiền. Nếu bạn đã chuyển khoản, hãy liên hệ cửa hàng.',
         };
         ?>
-        <section class="ppwc-payment" aria-label="Thanh toán Pay Personal" data-state="<?php echo esc_attr($name); ?>"
+        <section class="ppwc-payment" lang="vi" id="ppwc-payment" aria-label="Thanh toán Pay Personal" data-state="<?php echo esc_attr($name); ?>"
             <?php if ($watch) : ?>
             data-ppwc-status="<?php echo esc_url(rest_url(self::REST_NAMESPACE . '/status')); ?>"
             data-order-id="<?php echo esc_attr((string) $order->get_id()); ?>"
@@ -260,21 +260,24 @@ final class PPWC_Storefront {
             ?>
                 <div data-ppwc-details <?php if ($wallet) : ?>data-manual-wallet="1"<?php else : ?>data-bin="<?php echo esc_attr($account['bank_bin']); ?>"<?php endif; ?>>
                     <div class="ppwc-summary">
+                        <div class="ppwc-clock">
+                            <strong data-ppwc-timer role="timer"></strong>
+                            <span>Hạn: <time datetime="<?php echo esc_attr(gmdate(DATE_ATOM, $status['expires_at'])); ?>"><?php
+                                echo esc_html(self::expiry_label($status['expires_at']));
+                            ?></time></span>
+                        </div>
                         <dl class="ppwc-current-amount">
                             <?php self::render_field('amount', $fields['amount']); ?>
                         </dl>
-                        <div class="ppwc-clock">
-                            <span>Hạn chuyển: <time datetime="<?php echo esc_attr(gmdate(DATE_ATOM, $status['expires_at'])); ?>"><?php
-                                echo esc_html(self::expiry_label($status['expires_at']));
-                            ?></time></span>
-                            <strong data-ppwc-timer role="timer"></strong>
-                        </div>
                     </div>
                     <div class="ppwc-panel">
                         <?php if (!$wallet) : ?>
                         <div class="ppwc-qr" data-ppwc-qr hidden>
                             <canvas role="img" aria-label="VietQR cho số tiền còn thiếu"></canvas>
-                            <button type="button" data-ppwc-download>Tải ảnh QR</button>
+                            <div class="ppwc-save">
+                                <button type="button" data-ppwc-download>Tải ảnh QR</button>
+                                <p>Dùng một điện thoại? Chọn ảnh vừa tải trong ứng dụng ngân hàng.</p>
+                            </div>
                         </div>
                         <?php endif; ?>
                         <dl class="ppwc-bank-details">
@@ -289,6 +292,10 @@ final class PPWC_Storefront {
                 </div>
             <?php endif; ?>
             <?php if ($watch) : ?>
+                <div class="ppwc-sync" data-ppwc-sync hidden>
+                    <span data-ppwc-sync-note role="status">Tự cập nhật. Đã chuyển thì không chuyển lại.</span>
+                    <button type="button" data-ppwc-refresh>Kiểm tra lại</button>
+                </div>
                 <noscript>Hãy mở lại trang sau khi chuyển khoản để kiểm tra trạng thái. Không chuyển lần hai khi chờ xác nhận.</noscript>
             <?php endif; ?>
         </section>
@@ -305,7 +312,7 @@ final class PPWC_Storefront {
             return '';
         }
         parse_str($target['query'] ?? '', $query);
-        return self::valid_key($order, $query['key'] ?? null) ? $url : '';
+        return self::valid_key($order, $query['key'] ?? null) ? PPWC_Gateway::payment_url($url) : '';
     }
 
     public static function email($order, $sent_to_admin, $plain_text, $email): void {

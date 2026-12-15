@@ -62,7 +62,8 @@ assert.deepEqual(methods.map(m => m.paymentMethodId), ['pay_personal_counter2', 
         loads++;
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body:
           '<!DOCTYPE html><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-          '<style>' + asset('storefront.css') + '</style>' + markup +
+          '<style>' + asset('storefront.css') + '</style><header style="height:700px">Test shop</header>' +
+          markup + '<footer style="height:900px">Order details</footer>' +
           scripts.map(name => '<script src="/' + name + '"></script>').join('') });
       }
       if (scripts.includes(url.pathname.slice(1))) return route.fulfill({ contentType:'application/javascript', body: asset(url.pathname.slice(1)) });
@@ -79,9 +80,15 @@ assert.deepEqual(methods.map(m => m.paymentMethodId), ['pay_personal_counter2', 
     });
     const page = await ctx.newPage();
     page.on('pageerror', err => errors.push(err.message));
-    await page.goto(source);
+    await page.goto(source + '#ppwc-payment');
     await page.locator('[data-ppwc-qr] canvas').waitFor({state:'visible'});
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+    const firstView = await page.locator('#ppwc-payment').evaluate(panel => {
+      const box = css => panel.querySelector(css).getBoundingClientRect();
+      return box('h2').top >= 0 && box('canvas').bottom <= innerHeight &&
+        box('[data-ppwc-copy="amount"]').bottom <= innerHeight && box('[data-ppwc-copy="amount"]').height >= 44;
+    });
+    assert.ok(firstView, 'checkout fragment reaches amount, copy and QR despite a large theme header');
     const qr = () => page.locator('canvas').evaluate(canvas => canvas.toDataURL());
     const first = await qr();
     assert.ok(first.startsWith('data:image/png;base64,'));
@@ -103,6 +110,7 @@ assert.deepEqual(methods.map(m => m.paymentMethodId), ['pay_personal_counter2', 
     assert.equal(await page.locator('[data-ppwc-title]').textContent(), 'Đã thanh toán');
     assert.equal(await page.locator('[data-ppwc-timer],canvas,[data-ppwc-copy]').count(), 0);
     await page.waitForTimeout(3000); // beyond next normal poll; paid must stop timers
+    assert.equal(await page.locator('[data-ppwc-refresh]').count(), 0);
     assert.equal(loads, 1);
     assert.equal(requests.length, 2);
     for (const req of requests) {
@@ -112,6 +120,43 @@ assert.deepEqual(methods.map(m => m.paymentMethodId), ['pay_personal_counter2', 
       assert.equal(req.headers.referer, undefined);
       assert.equal(req.url, origin + '/wp-json/pay-personal/v1/status');
     }
+    // Simulate the same order returning from a bank app. No synthetic 'paid' submission.
+    const mobile = await ctx.newPage();
+    mobile.on('pageerror', err => errors.push(err.message));
+    await mobile.setViewportSize({width:320,height:640});
+    const checks = [];
+    await mobile.route(origin + '/wp-json/pay-personal/v1/status', async route => {
+      const request = route.request();
+      checks.push({body:request.postDataJSON(), key:request.headers()['x-ppwc-order-key']});
+      if (checks.length === 1) {
+        return route.fulfill({json:{state:'partial',remaining_vnd:70000,expires_at:expires,server_now:Number(due)+6}});
+      }
+      return route.fulfill({status:503,body:''});
+    });
+    await mobile.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await mobile.goto(source + '#ppwc-payment');
+    await mobile.locator('canvas').waitFor();
+    assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= 320 &&
+      document.querySelector('canvas').getBoundingClientRect().bottom <= innerHeight));
+    await mobile.locator('[data-ppwc-copy="amount"]').click();
+    const digits = mobile.locator('.ppwc-amount input[readonly]');
+    assert.deepEqual(await digits.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['150000', 0, 6]);
+    await mobile.locator('[data-ppwc-copy="code"]').click();
+    assert.equal(await digits.count(), 0);
+    assert.equal(await mobile.evaluate(() => window.getSelection().toString()), 'PP0000000042123456');
+    await mobile.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    assert.equal(await mobile.locator('[data-ppwc-details]').isVisible(), false);
+    await mobile.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await mobile.locator('[data-state="partial"]').waitFor();
+    assert.equal(await mobile.locator('[data-ppwc-copy="amount"]').getAttribute('data-value'), '70000');
+    await mobile.locator('[data-ppwc-refresh]').click();
+    await mobile.locator('[data-state="checking"]').waitFor();
+    assert.equal(await mobile.locator('[data-ppwc-details]').isVisible(), false);
+    assert.equal(await mobile.locator('[data-ppwc-refresh]').isDisabled(), true);
+    assert.deepEqual(checks, [{body:{order_id:42},key}, {body:{order_id:42},key}]);
+    await mobile.close();
     const walletPage = await ctx.newPage();
     walletPage.on('pageerror', err => errors.push(err.message));
     await walletPage.route(source, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body:
@@ -126,6 +171,6 @@ assert.deepEqual(methods.map(m => m.paymentMethodId), ['pay_personal_counter2', 
     await walletPage.close();
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
-    console.log('Storefront UI: multi Blocks, 390px, manual wallet without QR, local bank QR, partial amount, paid without reload, no polling after paid, no external requests: passed.');
+    console.log('Storefront UI: multi Blocks, 320/390px, fragment, fallback copy, app switch, read-only refresh + 503, manual wallet without QR, local bank QR, partial amount, paid without reload, no polling after paid, no external requests: passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

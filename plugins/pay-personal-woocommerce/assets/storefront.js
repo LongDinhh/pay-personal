@@ -17,6 +17,11 @@
     const title = find('title');
     const message = find('message');
     const feedback = find('feedback');
+    const sync = find('sync');
+    const note = find('sync-note');
+    const refresh = find('refresh');
+    const autoNote = note?.textContent;
+    let feedbackId, copiedButton, fallbackAmount;
     const canvas = qr?.querySelector('canvas');
     const copy = key => root.querySelector('[data-ppwc-copy="' + key + '"]');
     const orderId = Number(root.dataset.orderId);
@@ -36,10 +41,18 @@
     const events = new AbortController();
     const listen = (target, event, handler) => target.addEventListener(event, handler, { signal: events.signal });
 
+    function clearFeedback() {
+      clearTimeout(feedbackId);
+      if (copiedButton) copiedButton.textContent = 'Sao chép';
+      if (feedback) feedback.textContent = '';
+      copiedButton = null;
+      fallbackAmount?.remove();
+      fallbackAmount = null;
+    }
     function hide() {
       if (details) details.hidden = true;
       if (timer) timer.textContent = '';
-      if (feedback) feedback.textContent = '';
+      clearFeedback();
       if (qr) qr.hidden = true;
       renderedAmount = 0;
     }
@@ -59,6 +72,8 @@
       stopped = true;
       cancelTimers();
       events.abort();
+      clearFeedback();
+      sync?.remove();
       details?.remove();
       announce(state, ...terminal[state]);
     }
@@ -67,7 +82,7 @@
       const amountEl = details.querySelector('[data-field="amount"]');
       amountEl.textContent = amount.toLocaleString('vi-VN') + ' ₫';
       copy('amount').dataset.value = String(amount);
-      feedback.textContent = '';
+      clearFeedback();
       if (wallet || !qr || !canvas) {
         renderedAmount = amount;
         return;
@@ -119,7 +134,7 @@
       } else {
         announce('waiting', 'Chờ chuyển khoản', wallet
           ? 'Mở đúng ứng dụng ví, kiểm tra người nhận và ghi mã đơn nếu có ô lời nhắn. Cửa hàng xác nhận thủ công. Không chuyển lại khi chờ.'
-          : 'Quét VietQR hoặc sao chép thông tin để chuyển. Kiểm tra tên người nhận.');
+          : 'Quét VietQR hoặc sao chép bên dưới. Kiểm tra tên người nhận trước khi chuyển.');
       }
       deadline = performance.now() + (data.expires_at - data.server_now) * 1000;
       draw(data.remaining_vnd);
@@ -131,12 +146,14 @@
       if (paused || stopped) return;
       const elapsed = performance.now() - start;
       const delay = elapsed < 60000 ? 2500 : elapsed < 300000 ? 8000 : 15000;
-      pollId = setTimeout(poll, failures ? Math.min(30000, 2500 * 2 ** failures) : delay);
+      pollId = setTimeout(() => poll(), failures ? Math.min(30000, 2500 * 2 ** failures) : delay);
     }
-    async function poll() {
+    async function poll(manual = false) {
       if (paused || stopped || controller) return;
       if (!root.isConnected) { cancelTimers(); events.abort(); return; }
       clearTimeout(pollId);
+      if (refresh) refresh.disabled = true;
+      if (manual && note) note.textContent = 'Đang kiểm tra trạng thái đơn…';
       const job = new AbortController();
       controller = job;
       timeoutId = setTimeout(() => job.abort(), 10000);
@@ -152,9 +169,11 @@
         if (controller !== job) return;
         failures = 0;
         apply(data);
+        if (note && manual && !stopped) note.textContent = 'Đã kiểm tra. ' + autoNote;
       } catch {
         if (controller !== job) return;
         failures = Math.min(failures + 1, 4);
+        if (note) note.textContent = 'Sẽ tự thử lại khi kết nối ổn định.';
         clearInterval(tickId);
         hide();
         announce('checking', 'Đang kết nối lại', 'Chưa xác minh được trạng thái. Không chuyển thêm cho tới khi có kết quả.');
@@ -162,18 +181,23 @@
         if (controller === job) {
           clearTimeout(timeoutId);
           controller = null;
+          // Keep manual rechecks inside the original poll / retry budget.
+          if (refresh) refresh.disabled = manual || failures > 0;
+          if (note && !manual && !failures && note.textContent !== autoNote) note.textContent = autoNote;
           schedule();
         }
       }
     }
     function suspend() {
       paused = true;
+      if (sync) sync.hidden = true;
       cancelTimers();
       hide();
     }
     function resume() {
       if (stopped || !paused || document.hidden || !navigator.onLine) return;
       paused = false;
+      if (sync) sync.hidden = false;
       void poll();
     }
     if (endpoint.origin !== location.origin || !Number.isSafeInteger(orderId) || orderId < 1 ||
@@ -181,21 +205,48 @@
       finish('review');
       return;
     }
+    if (sync && refresh) {
+      sync.hidden = false;
+      listen(refresh, 'click', () => {
+        if (!refresh.disabled && !failures) void poll(true);
+      });
+    }
     if (details) {
       details.querySelectorAll('[data-ppwc-copy]').forEach(button => {
         button.hidden = false;
         listen(button, 'click', async () => {
           if (details.hidden || stopped) return;
+          const value = button.dataset.value;
+          const outdated = () => stopped || details.hidden || button.dataset.value !== value;
           try {
-            await navigator.clipboard.writeText(button.dataset.value);
+            await navigator.clipboard.writeText(value);
+            if (outdated()) return;
+            clearFeedback();
+            copiedButton = button;
+            button.textContent = 'Đã chép';
             feedback.textContent = 'Đã sao chép.';
+            feedbackId = setTimeout(clearFeedback, 2500);
           } catch {
+            if (outdated()) return;
+            clearFeedback();
             const text = details.querySelector('[data-field="' + button.dataset.ppwcCopy + '"]');
-            const range = document.createRange();
-            range.selectNodeContents(text);
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
+            if (button.dataset.ppwcCopy === 'amount') {
+              // Copy digits, not the localized thousands separators or currency symbol.
+              fallbackAmount = document.createElement('input');
+              fallbackAmount.type = 'text';
+              fallbackAmount.readOnly = true;
+              fallbackAmount.value = value;
+              fallbackAmount.setAttribute('aria-label', 'Số tiền để sao chép (VND)');
+              button.parentElement.append(fallbackAmount);
+              fallbackAmount.focus();
+              fallbackAmount.select();
+            } else {
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              const selection = window.getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+            }
             feedback.textContent = 'Hãy chọn Sao chép trên thiết bị của bạn.';
           }
         });
@@ -216,7 +267,12 @@
       announce('checking', 'Mất kết nối', 'Chưa xác minh được trạng thái. Không chuyển thêm khi chưa có kết quả.');
     });
     listen(window, 'online', resume);
-    if (document.hidden || !navigator.onLine) { suspend(); return; }
+    if (!navigator.onLine) {
+      suspend();
+      announce('checking', 'Mất kết nối', 'Chưa xác minh được trạng thái. Không chuyển thêm khi chưa có kết quả.');
+      return;
+    }
+    if (document.hidden) { suspend(); return; }
     apply({
       state: root.dataset.state, remaining_vnd: Number(copy('amount')?.dataset.value),
       expires_at: Number(root.dataset.expires), server_now: Number(root.dataset.now),

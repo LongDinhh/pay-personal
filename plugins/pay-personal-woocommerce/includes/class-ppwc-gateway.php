@@ -204,6 +204,11 @@ final class PPWC_Gateway extends WC_Payment_Gateway {
 		return (string) $amount === $match[1] && $amount <= PPWC_Matcher::MAX_VND ? $amount : null;
 	}
 
+	/** Native fragment, not a scroll/focus override. Respect a fragment set by another plugin. */
+	public static function payment_url( string $url ): string {
+		return '' === $url || str_contains( $url, '#' ) ? $url : $url . '#ppwc-payment';
+	}
+
 	public function process_payment( $order_id ) {
 		$order = null;
 		if ( ( is_int( $order_id ) || is_string( $order_id ) ) && preg_match( '/^[1-9][0-9]{0,9}$/D', (string) $order_id )
@@ -224,7 +229,7 @@ final class PPWC_Gateway extends WC_Payment_Gateway {
 		if ( $cart && '' !== $order->get_cart_hash() && $order->has_cart_hash( $cart->get_cart_hash() ) ) {
 			$cart->empty_cart();
 		}
-		return array( 'result' => 'success', 'redirect' => $this->get_return_url( $order ) );
+		return array( 'result' => 'success', 'redirect' => self::payment_url( $this->get_return_url( $order ) ) );
 	}
 
 	/** Runs under the same order lock as webhook application and expiry. */

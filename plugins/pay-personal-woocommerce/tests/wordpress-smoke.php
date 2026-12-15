@@ -88,7 +88,8 @@ check_ppwc($o->has_status('on-hold') && preg_match('/^PP[0-9]{16}$/D',$first)===
 check_ppwc((int)wc_get_product($p->get_id())->get_stock_quantity()===8,'Woo owns the on-hold stock reduction');
 check_ppwc(($gateway->process_payment($id)['result']??'')==='success' && fresh_ppwc($id)->get_meta('_ppwc_payment_code')===$first,'Checkout replay keeps original payment code and does not reduce stock again');
 check_ppwc((int)wc_get_product($p->get_id())->get_stock_quantity()===8,'Stock unchanged after checkout retry');
-check_ppwc(count(array_filter($emails,static fn($e)=>str_contains((string)($e['message']??''),$first)))>=1,'Woo on-hold email contains payment reference (mail intercepted, not sent)');
+check_ppwc(count(array_filter($emails,static fn($e)=>str_contains((string)($e['message']??''),$first)
+    && str_contains((string)($e['message']??''),'#ppwc-payment')))>=1,'Woo on-hold email contains payment reference and shortcut (mail intercepted, not sent)');
 
 $key=$o->get_order_key();
 $customer=['X-PPWC-Order-Key'=>$key];
@@ -101,6 +102,12 @@ $half=event_ppwc($o,75000,$base.'A');
 check_ppwc(ppwc_rest('webhook',$half)->get_status()===401 && webhook_ppwc($half,$secret,-600)->get_status()===401,'Unsigned and stale signed events rejected');
 $r=webhook_ppwc($half,$secret); $o=fresh_ppwc($id);
 check_ppwc($r->get_status()===200 && $o->has_status('on-hold') && (int)$o->get_meta('_ppwc_received_vnd')===75000,'First transfer is recorded as partial; order is not paid '.wp_json_encode($r->get_data()));
+// Model a lost acknowledgement after the shop committed: retry the exact same receipt.
+global $wpdb;
+$r=webhook_ppwc($half,$secret);
+$applied=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}ppwc_receipts WHERE order_id=%d AND status='applied'", $id));
+check_ppwc($r->get_status()===200 && $applied===1 && !fresh_ppwc($id)->is_paid()
+    && (int)fresh_ppwc($id)->get_meta('_ppwc_received_vnd')===75000,'Lost ACK: identical signed retry leaves one applied receipt and no second credit');
 $replay=event_ppwc($o,75000,$base.'A',['transaction_date'=>$half['transaction_date']]);
 check_ppwc(webhook_ppwc($replay,$secret)->get_status()===200 && (int)fresh_ppwc($id)->get_meta('_ppwc_received_vnd')===75000,'Same bank reference with a new source id does not credit twice');
 $r=webhook_ppwc(event_ppwc($o,75000,$base.'B'),$secret);$o=fresh_ppwc($id);

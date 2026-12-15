@@ -25,8 +25,11 @@ function add_action($hook, $callback) { $GLOBALS['hooks'][$hook] = $callback; }
 function current_user_can($cap) { return $GLOBALS['cap'] && $cap === 'manage_woocommerce'; }
 function check_admin_referer($action, $key) { return ($_POST[$key] ?? '') === 'nonce-' . $action; }
 function admin_url($path) { return 'https://shop.example/wp-admin/' . $path; }
+function rest_url($path) { return 'https://shop.example/?rest_route=/' . $path; }
+function get_woocommerce_currency() { return $GLOBALS['currency'] ?? 'VND'; }
 function wp_unslash($text) { return stripslashes($text); }
 function esc_html($text) { return htmlspecialchars((string) $text); }
+function esc_textarea($text) { return esc_html($text); }
 function esc_attr($text) { return esc_html($text); }
 function esc_url($url) { return esc_html($url); }
 function wp_strip_all_tags($text) { return strip_tags($text); }
@@ -109,4 +112,10 @@ PPWC_Receiver_Admin::render();
 $body = ob_get_clean();
 check(str_contains($body, '••••2345') && str_contains($body, 'Quầy 2') && str_contains($body, 'Đã bật'), 'masked settings summary and shop secret');
 check(!str_contains($body, '0000012345') && !str_contains($body, 'SYNTHETIC CUSTOMER') && !str_contains($body, str_repeat('S', 32)), 'no full account, name or secret');
+check(str_contains($body, 'https://shop.example/?rest_route=/pay-personal/v1/webhook')
+    && str_contains($body, 'ppwc-review') && str_contains($body, 'HMAC'), 'Setup shows actual site callback, signing and review link');
+$currency = 'USD';
+ob_start();
+PPWC_Receiver_Admin::render();
+check(str_contains(ob_get_clean(), 'Cần đổi sang VND'), 'Wrong currency action');
 echo "Receiver admin: {$checks} checks passed.\n";

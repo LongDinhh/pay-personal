@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Pay Personal for WooCommerce
  * Description: Xác nhận chuyển khoản Pay Personal đã đối soát, trên WooCommerce. Bản thử staging, mặc định tắt.
- * Version: 0.2.1
+ * Version: 0.2.2
  * Requires at least: 6.5
  * Requires PHP: 8.1
  * Requires Plugins: woocommerce
@@ -14,7 +14,7 @@ declare(strict_types=1);
 defined('ABSPATH') || exit;
 
 define('PPWC_FILE', __FILE__);
-define('PPWC_VERSION', '0.2.1');
+define('PPWC_VERSION', '0.2.2');
 define('PPWC_GATEWAY_ID', 'pay_personal');
 
 function ppwc_bootstrap_install(): void {

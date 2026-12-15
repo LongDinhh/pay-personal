@@ -1,0 +1,55 @@
+.ppwc-admin { max-width: 1160px; overflow-wrap: anywhere; }
+.ppwc-admin [hidden] { display: none !important; }
+.ppwc-admin .ppwc-box {
+  background: #fff;
+  border: 1px solid #d5dee3;
+  border-radius: 10px;
+  padding: clamp(12px, 2vw, 22px);
+  margin-block: 14px;
+  scroll-margin-top: 86px;
+}
+.ppwc-admin .ppwc-box > h2 { font-size: 17px; margin: 0 0 12px; }
+.ppwc-admin .ppwc-box p { margin: 6px 0 12px; }
+.ppwc-admin .ppwc-box p:last-child { margin-bottom: 0; }
+.ppwc-admin .ppwc-box .button, .ppwc-admin .ppwc-box input[type="text"] {
+  min-height: 40px;
+  max-width: 100%;
+  margin: 3px 0;
+  vertical-align: middle;
+}
+.ppwc-admin .ppwc-box textarea { margin: 6px 0; }
+.ppwc-admin .ppwc-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+  margin: 12px 0 18px;
+  padding: 0;
+  list-style: none;
+}
+.ppwc-admin .ppwc-steps li {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid #2b7b74;
+  margin: 0;
+}
+.ppwc-admin .ppwc-steps li > strong { color: #005e57; font-size: 14px; }
+.ppwc-admin .ppwc-warn { color: #863e08; }
+.ppwc-admin .ppwc-state { padding: 4px 8px; background: #f0f1f3; border-radius: 6px; display: inline-block; }
+.ppwc-admin .ppwc-active { color: #005e57; background: #e5f6ee; }
+.ppwc-admin .ppwc-copy-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ppwc-admin .ppwc-copy-line input { flex: 1 1 250px; min-width: 0; }
+.ppwc-admin details { margin: 6px 0; }
+.ppwc-admin details summary { padding-block: 10px; cursor: pointer; font-weight: 600; color: #005e57; }
+.ppwc-admin .ppwc-scroll { overflow-x: auto; }
+.ppwc-admin .ppwc-scroll table { min-width: 710px; }
+.ppwc-admin .widefat td { vertical-align: middle; }
+.ppwc-admin .ppwc-accounts img { object-fit: contain; vertical-align: middle; }
+.ppwc-admin code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 782px) {
+  .ppwc-admin .ppwc-accounts, .ppwc-admin .ppwc-accounts tbody { display: block; }
+  .ppwc-admin .ppwc-accounts thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .ppwc-admin .ppwc-accounts tr { display: flex; gap: 4px 10px; align-items: center; flex-wrap: wrap; padding: 10px; }
+  .ppwc-admin .ppwc-accounts tr + tr { border-top: 1px solid #d5dee3; }
+  .ppwc-admin .ppwc-accounts td { display: block; padding: 0; min-width: 0; }
+  .ppwc-admin .ppwc-accounts td:first-child { flex-basis: 100%; }
+  .ppwc-admin .ppwc-box .button { min-height: 44px; }
+}
