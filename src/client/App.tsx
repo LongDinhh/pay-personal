@@ -244,6 +244,22 @@ function formatClock(date: Date): string {
   });
 }
 
+function LiveClock() {
+  const [clock, setClock] = useState(() => formatClock(new Date()));
+  useEffect(() => {
+    const update = () => {
+      if (!document.hidden) setClock(formatClock(new Date()));
+    };
+    const timer = window.setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  return <span className="runtime-clock mono">{clock}</span>;
+}
+
 function WorkspaceShell() {
   const [prefs, setPrefs] = useState(defaults);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -880,9 +896,11 @@ function WorkspaceShell() {
             <div
               className={`runtime-pill${runtimeOnline ? ' is-online' : ' is-offline'}`}
               title={
-                realtimeStatus === 'live'
-                  ? 'Đang nhận thông báo tiền về trực tiếp'
-                  : 'Trạng thái kết nối máy chủ'
+                `${
+                  realtimeStatus === 'live'
+                    ? 'Đang nhận thông báo tiền về trực tiếp'
+                    : 'Trạng thái kết nối máy chủ'
+                } · Đồng bộ gần nhất: ${lastSyncClock}`
               }
             >
               <span className="status-dot" aria-hidden="true" />
@@ -890,7 +908,7 @@ function WorkspaceShell() {
                 {!runtimeOnline ? 'Mất kết nối' : realtimeStatus === 'live' ? 'Trực tiếp' : 'Đang hoạt động'}
               </span>
               {realtimeStatus === 'live' && <Radio size={12} aria-hidden="true" />}
-              <span className="runtime-clock mono">{lastSyncClock}</span>
+              <LiveClock />
             </div>
 
             {enabled(prefs, 'voice') && <button
