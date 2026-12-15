@@ -1,0 +1,18 @@
+.woo-address-field {
+  margin-top: .75rem;
+  display: grid;
+  gap: .35rem;
+}
+.woo-address-field .input {
+  width: 100%;
+  max-width: 35rem;
+  min-width: 0;
+}
+.woo-address-field small {
+  display: block;
+}
+.woo-address-field .code-block {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
