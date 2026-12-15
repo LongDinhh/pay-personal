@@ -2,7 +2,7 @@
 
 Pay Personal nhận và đối soát giao dịch, sau đó gửi kết quả **từ Pay Personal tới cửa hàng, ứng dụng hoặc kênh thông báo**. [Danh sách tích hợp của SePay](https://sepay.vn/tich-hop.html) chỉ dùng để đối chiếu phạm vi. Các kết nối của Pay Personal không yêu cầu tài khoản SePay. Tương thích định dạng dữ liệu không có nghĩa là đã có plugin hay đã được nền tảng phê duyệt.
 
-Có **18 hướng dẫn**: 11 nền tảng thương mại, 4 kênh chia sẻ và 3 công cụ phát triển. Các lượt thử 100 đơn dùng Pay Personal `46242df`, dữ liệu giả và shop riêng, không phải cam kết tốc độ hay chứng nhận toàn bộ phiên bản.
+Có **19 hướng dẫn** cho cửa hàng, liên kết VietQR, kênh thông báo và công cụ phát triển. Các lượt thử 100 đơn dùng Pay Personal `46242df`, dữ liệu giả và shop riêng, không phải cam kết tốc độ hay chứng nhận toàn bộ phiên bản.
 
 - **Có sẵn**: đã tìm thấy mã ở mốc đối chiếu. Ghi rõ plugin riêng, kết nối trực tiếp, mẫu webhook hay cầu nối. Không mặc định đã chạy trên môi trường thật.
 - **Thử cục bộ**: mã đã chạy với dữ liệu hoặc dịch vụ giả lập. Chưa xác nhận trên shop của nhà cung cấp. **Đang làm**: chưa nghiệm thu.

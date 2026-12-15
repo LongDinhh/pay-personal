@@ -13,7 +13,7 @@ Bạn có thể bật loa báo tiền về, lọc giao dịch theo thẻ, chốt
 
 **[Xem thử một nhánh](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/):** dự án đang dùng Wrangler `4.83.0`, chưa cấu hình [Worker Previews](https://developers.cloudflare.com/workers/previews/get-started/). Cần Wrangler từ `4.135.0` trong dự án, khối `previews`, D1 và khóa riêng cho bản thử. Giới hạn truy cập trước khi bật **Settings → Build → Branch control → Enable Preview Builds** trên Worker thử. Giữ nguyên nhánh và dữ liệu production.
 
-[Chạy thử](#chạy-thử-trên-máy) · [18 hướng dẫn tích hợp](docs/integrations/README.md) · [Cài đặt và vận hành](docs/setup-and-operations.md)
+[Chạy thử](#chạy-thử-trên-máy) · [19 hướng dẫn tích hợp](docs/integrations/README.md) · [Cài đặt và vận hành](docs/setup-and-operations.md)
 
 ## Xem giao diện
 
