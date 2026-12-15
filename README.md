@@ -57,7 +57,7 @@ Trong ứng dụng, mở **Báo đơn tự động → Hướng dẫn tích hợ
 | Cài plugin trên cửa hàng thử | [WooCommerce](docs/integrations/woocommerce.md) · [LearnPress](docs/integrations/learnpress.md) · [Botble Shofy](docs/integrations/botble.md) · [NukeViet qua Wallet](docs/integrations/nukeviet.md) |
 | Đọc đơn hoặc hóa đơn, tự xác nhận trên hệ thống bán hàng | [Haravan](docs/integrations/haravan.md) · [Sapo Web](docs/integrations/sapo.md) · [Shopify](docs/integrations/shopify.md) · [Callio](docs/integrations/callio.md) · [HostBill](docs/integrations/hostbill.md) |
 | Gửi khoản thu một lần để cửa hàng khớp đơn | [LadiPage Ecom Store](docs/integrations/ladipage.md) |
-| Chuẩn bị môi trường và SDK, chưa có plugin | [EzyPlatform](docs/integrations/ezyplatform.md) |
+| Gửi webhook tương thích SePay vào EzyPayment, không cần plugin Pay Personal riêng | [EzyPlatform](docs/integrations/ezyplatform.md) |
 | Báo giao dịch, ghi bảng hoặc nhận thông báo trên điện thoại | [Telegram](docs/integrations/telegram.md) · [Lark](docs/integrations/lark.md) · [Google Sheets](docs/integrations/google-sheets.md) · [PWA và Web Push](docs/integrations/mobile.md) |
 | Nhận sự kiện trên máy chủ | [Webhook](docs/integrations/webhook.md) · [Laravel](docs/integrations/laravel.md) · [PHP và MySQL](docs/integrations/php-mysql.md) |
 
