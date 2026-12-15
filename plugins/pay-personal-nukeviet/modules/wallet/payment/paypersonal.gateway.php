@@ -156,15 +156,79 @@ final class PayPersonalNukeViet
             && array_key_exists('paid_at', $link) && $link['paid_at'] === null
             && array_key_exists('matched_tx_id', $link) && $link['matched_tx_id'] === null
             && $link['expires_ms'] > microtime(true) * 1000;
-        $action = $pending
-            ? '<a target="_blank" rel="noopener noreferrer" href="' . $esc($link['checkout_url']) . '">Mở mã VietQR</a>'
-            : '<p>Không chuyển thêm tiền. Hãy kiểm tra giao dịch hoặc liên hệ cửa hàng.</p>';
-        return '<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            . '<title>Pay Personal · Chuyển khoản</title><main style="max-width:34rem;margin:8vh auto;padding:1.5rem;font:18px/1.55 system-ui;color:#15364b">'
-            . '<h1>Chuyển khoản qua Pay Personal</h1><p>' . number_format($this->amount, 0, ',', '.') . ' ₫ · <b>' . $esc($context['code']) . '</b></p>'
-            . $action . '<p>Giữ trang này mở. Sau khi chuyển khoản, quay lại đây và kiểm tra để cập nhật đơn hàng.</p>'
-            . '<form method="post" action="' . $esc($returnUrl) . '"><input type="hidden" name="ppnv" value="' . $esc($ticket) . '">'
-            . '<button style="padding:.8em 1.3em;font:inherit">Kiểm tra thanh toán</button></form></main></html>';
+        $amount = number_format($this->amount, 0, ',', '.') . ' ₫';
+        $reference = $esc($context['code']);
+        $copyAmount = $copyCode = $pay = '';
+        $mode = 'review';
+        $notice = $link['expires_ms'] <= microtime(true) * 1000
+            ? 'Mã QR đã hết hạn. Nếu đã chuyển, hãy kiểm tra bên dưới. Nếu chưa chuyển, liên hệ cửa hàng.'
+            : 'Mã QR đã được ẩn để tránh thanh toán trùng. Hãy kiểm tra bên dưới hoặc liên hệ cửa hàng.';
+        if ($pending) {
+            $mode = 'pending';
+            $notice = 'Sau khi chuyển, quay lại thẻ này và bấm kiểm tra để cập nhật đơn.';
+            $copyAmount = self::copyButton((string) $this->amount, 'số tiền');
+            $copyCode = self::copyButton($reference, 'nội dung');
+            $until = (new DateTimeImmutable($link['expires_at']))->setTimezone(new DateTimeZone('Asia/Ho_Chi_Minh'));
+            $expiry = $until->format('H:i, d/m/Y');
+            $remaining = max(0, $link['expires_ms'] - (int) (microtime(true) * 1000));
+            $url = $esc($link['checkout_url']);
+            $pay = <<<HTML
+                <section id="pay" data-remaining="$remaining">
+                    <h2><span>1</span> Chuyển khoản</h2>
+                    <p id="opening">Giữ thẻ này mở. Quét mã ở thẻ mới bằng ứng dụng ngân hàng.</p>
+                    <a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="$url" aria-describedby="opening">
+                        Mở mã VietQR <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+                    </a>
+                    <small>Hạn QR: $expiry (giờ Việt Nam)</small>
+                    <details>
+                        <summary>Chỉ có một điện thoại?</summary>
+                        <p>Mở mã, lưu ảnh QR rồi chọn ảnh trong ứng dụng ngân hàng nếu có hỗ trợ. Hoặc nhập thông tin từ trang VietQR. Kiểm tra người nhận, số tiền và nội dung trước khi xác nhận.</p>
+                    </details>
+                </section>
+                HTML;
+        }
+        $formUrl = $esc($returnUrl);
+        $token = $esc($ticket);
+        return <<<HTML
+            <main class="$mode">
+                <header>
+                    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9V3h6m8 0h6v6m0 6v6h-6m-8 0H2v-6"/></svg> Pay Personal</div>
+                    <h1>Thanh toán đơn hàng</h1>
+                </header>
+                <dl>
+                    <dt>Tổng đơn hàng</dt>
+                    <dd><strong>$amount</strong>$copyAmount</dd>
+                    <dt>Nội dung chuyển khoản</dt>
+                    <dd><code>$reference</code>$copyCode</dd>
+                </dl>
+                <div id="feedback" role="status"></div>
+                $pay
+                <section id="verify">
+                    <h2><span>2</span> Cập nhật đơn hàng</h2>
+                    <p id="notice" role="status">$notice</p>
+                    <p class="warning">Không chuyển thêm tiền nếu tài khoản đã bị trừ.</p>
+                    <form method="post" action="$formUrl">
+                        <input type="hidden" name="ppnv" value="$token">
+                        <button type="submit">Kiểm tra thanh toán</button>
+                    </form>
+                    <details>
+                        <summary>Đã chuyển nhưng đơn vẫn chờ?</summary>
+                        <p>Kiểm tra đúng đơn bằng tài khoản đã đặt hàng. Nếu chưa khớp, gửi cửa hàng mã đơn, số tiền và giờ chuyển để đối chiếu. Không gửi mật khẩu, OTP hay đường dẫn kiểm tra.</p>
+                    </details>
+                </section>
+            </main>
+            HTML;
+    }
+
+    // Raw amount is decimal digits only. The order code is generated locally and escaped.
+    private static function copyButton(string $value, string $label): string
+    {
+        return <<<HTML
+            <button type="button" hidden data-value="$value" aria-label="Sao chép $label">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg>
+                <span>Chép</span>
+            </button>
+            HTML;
     }
 
     public function complete(string $ticket): array
