@@ -2,10 +2,12 @@
 import { useState } from 'react';
 import { BookOpen, ChevronDown, Download } from 'lucide-react';
 import template from '../../../plugins/pay-personal-woocommerce/adapter/ppwc-v1.template?raw';
-import pluginUrl from '../../../plugins/releases/pay-personal-woocommerce-v0.2.1.zip?url';
+import pluginUrl from '../../../plugins/releases/pay-personal-woocommerce-v0.2.2.zip?url';
 import { CopyButton } from '../components/Toast';
+import { WooWebhookAddress } from './WooWebhookAddress';
+import './woo-guide-address.css';
 
-const pluginFile = 'pay-personal-woocommerce-v0.2.1.zip';
+const pluginFile = 'pay-personal-woocommerce-v0.2.2.zip';
 
 export function WooCommerceGuide() {
   const [plugin, setPlugin] = useState<'personal' | 'sepay'>('personal');
@@ -27,7 +29,7 @@ export function WooCommerceGuide() {
         </div>
         {plugin === 'personal' ? (
           <>
-            <p><strong>Pay Personal 0.2.1 chỉ dùng trên cửa hàng thử nghiệm.</strong> Sao lưu trước khi cài. Dùng PHP 8.1 trở lên, bật WooCommerce và chọn tiền tệ VND.</p>
+            <p><strong>Pay Personal 0.2.2 chỉ dùng trên cửa hàng thử nghiệm.</strong> Sao lưu trước khi cài. Dùng PHP 8.1 trở lên, bật WooCommerce và chọn tiền tệ VND.</p>
             <a className="btn btn-primary woo-download" href={pluginUrl} download={pluginFile}>
               <Download size={16} aria-hidden="true" />
               Tải plugin WooCommerce
@@ -35,8 +37,8 @@ export function WooCommerceGuide() {
             <ol>
               <li>Trong WordPress, vào <strong>Plugin → Cài plugin → Tải plugin lên</strong>. Chọn tệp <code>{pluginFile}</code> vừa tải, giữ nguyên định dạng ZIP. Bấm <strong>Cài đặt ngay → Kích hoạt</strong>.</li>
               <li>Vào <strong>WooCommerce → Cài đặt → Thanh toán → Pay Personal</strong>. Chọn ngân hàng, nhập đủ số tài khoản thử, tên chủ tài khoản và hạn chuyển khoản. Giữ nguyên số 0 đầu.</li>
-              <li>Trong Pay Personal, mở <strong>Báo đơn tự động → Thêm địa chỉ nhận đơn</strong>. Đặt tên, chọn <strong>Chỉ khi có Tiền vào (+)</strong>. Nhập URL bên dưới, thay tên miền và đường dẫn bằng địa chỉ WordPress của bạn.
-                <pre className="code-block">https://shop.example.com/wp-json/pay-personal/v1/webhook</pre>
+              <li>Trong Pay Personal, mở <strong>Báo đơn tự động → Thêm địa chỉ nhận đơn</strong>. Đặt tên, chọn <strong>Chỉ khi có Tiền vào (+)</strong>. Nhập địa chỉ gốc bên dưới để lấy URL nhận webhook.
+                <WooWebhookAddress />
               </li>
               <li>Chọn <strong>Mẫu tin nhắn tự viết (Discord / Slack)</strong> và <strong>Chữ ký bảo mật</strong>. Dán mẫu v1 vào ô <strong>Mẫu tin nhắn gửi đi</strong>. Chép mã chữ ký ngẫu nhiên riêng cho shop (ít nhất 32 ký tự, không có khoảng trắng) vào <strong>Khóa ký webhook</strong> trong WooCommerce.
                 <div className="woo-options">
@@ -47,6 +49,7 @@ export function WooCommerceGuide() {
               <li>Mở <strong>Tuỳ chọn lọc nâng cao</strong>, chọn đúng một ngân hàng và nhập đủ số tài khoản như ở bước 2. Đặt số tiền tối thiểu bằng 0, để trống tiền tố và tắt yêu cầu mã đơn. Bấm <strong>Tạo kết nối</strong>, sau đó bật và lưu cổng ở WooCommerce.</li>
               <li>Đặt một đơn thử. Kiểm tra QR, số tiền và mã PP gồm 16 chữ số sau tiền tố. Xem <strong>Lịch sử gửi đi</strong> và ghi chú đơn hàng khi thử với dữ liệu ngân hàng có cấu trúc từ nguồn đã xác thực.</li>
             </ol>
+            <p><strong>Đối soát khi báo hết thời gian:</strong> xem trạng thái đơn và ghi chú WooCommerce trước khi gửi lại. WooCommerce có thể đã cập nhật đơn dù Pay Personal chưa nhận được phản hồi. Không yêu cầu khách chuyển lần nữa.</p>
             <p>Nút thử webhook chỉ kiểm tra kết nối. Tin nhắn iPhone dạng văn bản và tin trong hộp thư đối chiếu không tự xác nhận đơn WooCommerce.</p>
           </>
         ) : (
