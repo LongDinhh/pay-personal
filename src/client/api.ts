@@ -71,9 +71,9 @@ export class UnauthorizedError extends Error {
   }
 }
 
-let onUnauthorizedCallback: (() => void) | null = null;
+let onUnauthorizedCallback: ((path: string) => void) | null = null;
 
-export function setOnUnauthorized(cb: (() => void) | null) {
+export function setOnUnauthorized(cb: ((path: string) => void) | null) {
   onUnauthorizedCallback = cb;
 }
 
@@ -103,7 +103,7 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   }
 
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    onUnauthorizedCallback?.();
+    onUnauthorizedCallback?.(path);
     throw new UnauthorizedError();
   }
 

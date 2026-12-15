@@ -86,6 +86,7 @@ import {
   ensureSchema,
   expireDuePaymentLinks,
   exportTransactionsCsv,
+  formatErrorForLog,
   getDashboardSummary,
   getPublicPaymentLinkBySlug,
   getSettings,
@@ -4038,7 +4039,7 @@ const worker = {
             : false;
         return await handleGptActionRequest(request, env, toolName, ctx, isSameOriginAdmin);
       } catch (err) {
-        console.error('[pay-personal] Unhandled GPT Action error:', err);
+        console.error('[pay-personal] Unhandled GPT Action error:', formatErrorForLog(err));
         return json({ ok: false, error: 'Internal GPT Action error' }, 500);
       }
     }
@@ -4054,7 +4055,7 @@ const worker = {
             : false;
         return await handleOauthRequest(request, env, isAdmin);
       } catch (err) {
-        console.error('[pay-personal] Unhandled OAuth error:', err);
+        console.error('[pay-personal] Unhandled OAuth error:', formatErrorForLog(err));
         return json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
       }
     }
@@ -4066,7 +4067,7 @@ const worker = {
             : false;
         return await handleMcpRequest(request, env, ctx, isSameOriginAdmin);
       } catch (err) {
-        console.error('[pay-personal] Unhandled MCP error:', err);
+        console.error('[pay-personal] Unhandled MCP error:', formatErrorForLog(err));
         return json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
       }
     }
@@ -4082,7 +4083,7 @@ const worker = {
         if (err instanceof HttpError) {
           return json({ error: err.message }, err.status, err.extraHeaders);
         }
-        console.error('[pay-personal] Unhandled API error:', err);
+        console.error('[pay-personal] Unhandled API error:', formatErrorForLog(err));
         return json({ error: 'Lỗi máy chủ nội bộ' }, 500);
       }
     }

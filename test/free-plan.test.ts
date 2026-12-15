@@ -12,13 +12,14 @@ afterEach(() => {
 });
 
 describe('Workers Free', () => {
-  it('shares schema initialization per database and retries failed bootstrap', async () => {
+  it('retries failed bootstrap and skips D1 once schema initialization succeeds', async () => {
     const db = createMemoryD1();
     const prepare = vi.spyOn(db, 'prepare');
     const count = () => prepare.mock.calls.filter(([sql]) => sql === 'PRAGMA table_info(mcp_oauth_tokens)').length;
     const batch = vi.spyOn(db, 'batch').mockRejectedValueOnce(new Error('cold start'));
-    await expect(Promise.all([ensureSchema(db), ensureSchema(db)])).rejects.toThrow('cold start');
+    await expect(ensureSchema(db)).rejects.toThrow('cold start');
     expect(batch).toHaveBeenCalledTimes(1);
+    await ensureSchema(db);
     await Promise.all([ensureSchema(db), ensureSchema(db), ensureSchema(db)]);
     await ensureSchema(db);
     expect(count()).toBe(2);

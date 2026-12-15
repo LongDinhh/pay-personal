@@ -1,6 +1,6 @@
 import { IPHONE_SCHEMA } from './iphone-schema';
 import { STAFF_SCHEMA } from './staff-schema';
-import { paymentAllocationSchema } from './payment-allocation-schema';
+import { PAYMENT_ALLOCATION_DDL, PAYMENT_ALLOCATION_STATE_INIT_SQL } from './payment-allocation-schema';
 import { DEFAULT_AI_MODEL } from '../shared/ai-model';
 import { normalizeReportExcludeRules } from '../shared/report-exclude';
 import type {
@@ -73,7 +73,6 @@ export function redactSettingsForClient(settings: AppSettings): AppSettings {
 }
 
 const initializedDbs = new WeakSet<object>();
-const inFlightSchemaPromises = new WeakMap<object, Promise<void>>();
 const dashboardCache = new WeakMap<D1Database, { value?: DashboardSummary; expiresAt: number }>();
 
 export function invalidateDashboardCache(db: D1Database): void {
@@ -248,7 +247,6 @@ const BOOTSTRAP_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_payment_links_order_code ON payment_links(order_code)`,
   `CREATE INDEX IF NOT EXISTS idx_payment_links_status ON payment_links(status)`,
-  ...paymentAllocationSchema,
   `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
     client_id TEXT PRIMARY KEY,
     client_secret_hash TEXT,
@@ -287,8 +285,6 @@ const BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_active ON mcp_oauth_tokens(revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_client_active ON mcp_oauth_tokens(client_id, revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_prev_rt ON mcp_oauth_tokens(previous_refresh_token_hash) WHERE previous_refresh_token_hash IS NOT NULL`,
-  ...STAFF_SCHEMA,
-  ...IPHONE_SCHEMA,
   `CREATE TABLE IF NOT EXISTS admin_passkeys (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   rp_id TEXT NOT NULL,
@@ -544,91 +540,187 @@ export async function consumeActionRateLimit(
   return { allowed: true, retryAfterSec: 0 };
 }
 
+export type BootstrapStage =
+  | 'oauth_schema'
+  | 'core_schema'
+  | 'payment_allocation_schema'
+  | 'staff_schema'
+  | 'iphone_schema'
+  | 'transactions_schema'
+  | 'payment_links_schema'
+  | 'stats_read'
+  | 'stats_fts_write';
+
+function extractErrorChain(error: unknown): { name?: string; message: string; cause?: string; stack?: string } {
+  if (error instanceof Error) {
+    const causes: string[] = [];
+    let current: unknown = error.cause;
+    for (let depth = 0; depth < 3 && current != null; depth++) {
+      if (typeof current === 'string') {
+        if (current) causes.push(current);
+        break;
+      }
+      if (current instanceof Error) {
+        if (current.message) causes.push(current.message);
+        current = current.cause;
+      } else {
+        causes.push(String(current));
+        break;
+      }
+    }
+    return {
+      name: error.name || 'Error',
+      message: (error.message || '').slice(0, 500),
+      ...(causes.length > 0 ? { cause: causes.join(' <- ').slice(0, 500) } : {}),
+      ...(error.stack ? { stack: error.stack.slice(0, 2000) } : {}),
+    };
+  }
+  return { message: String(error ?? 'Unknown error').slice(0, 500) };
+}
+
+export function classifyDatabaseError(error: unknown): string {
+  const { message, cause } = extractErrorChain(error);
+  const combined = cause ? `${message} ${cause}` : message;
+  if (/no such column|has no column named/i.test(combined)) return 'missing_column';
+  if (/no such table/i.test(combined)) return 'missing_table';
+  if (/duplicate column/i.test(combined)) return 'duplicate_column';
+  if (/read.only|SQLITE_READONLY/i.test(combined)) return 'read_only';
+  if (/timed?\s*out|deadline|duration limit/i.test(combined)) return 'timeout';
+  if (/overloaded|SQLITE_BUSY|database is locked|temporarily unavailable/i.test(combined)) return 'unavailable';
+  if (/quota|limit exceeded|too many/i.test(combined)) return 'limit';
+  if (/different request|IoContext|canceled|cancelled/i.test(combined)) return 'io_context';
+  if (/D1_[A-Z_]*ERROR|SQLITE_/i.test(combined)) return 'd1_error';
+  return 'unknown';
+}
+
+export function formatErrorForLog(error: unknown): Record<string, unknown> {
+  const chain = extractErrorChain(error);
+  const tagged = error && typeof error === 'object' ? (error as Record<string, unknown>) : undefined;
+  return {
+    ...chain,
+    ...(typeof tagged?.bootstrapStage === 'string' ? { stage: tagged.bootstrapStage } : {}),
+    category: typeof tagged?.bootstrapCategory === 'string' ? tagged.bootstrapCategory : classifyDatabaseError(error),
+  };
+}
+
 export async function ensureSchema(db: D1Database): Promise<void> {
   const dbKey = db as unknown as object;
   if (initializedDbs.has(dbKey)) return;
-  const existingPromise = inFlightSchemaPromises.get(dbKey);
-  if (existingPromise) return existingPromise;
-
-  const initPromise = runEnsureSchema(db, dbKey).finally(() => {
-    inFlightSchemaPromises.delete(dbKey);
-  });
-  inFlightSchemaPromises.set(dbKey, initPromise);
-  return initPromise;
+  await runEnsureSchema(db, dbKey);
 }
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
-  // Ensure older mcp_oauth_tokens tables have previous_refresh_token_hash before creating idx_mcp_oauth_tokens_prev_rt
-  const oauthInfo = await db.prepare('PRAGMA table_info(mcp_oauth_tokens)').all<{ name: string }>();
-  if (oauthInfo.results.length > 0 && !oauthInfo.results.some((r) => String(r.name) === 'previous_refresh_token_hash')) {
-    await db.prepare('ALTER TABLE mcp_oauth_tokens ADD COLUMN previous_refresh_token_hash TEXT').run();
-  }
-
-  await db.batch(BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql)));
-  const columns = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
-  if (columns.results.length && !columns.results.some(r => r.name === 'exclude_from_report')) {
-    try {
-      await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
-    } catch (e) {
-      if (!String(e).includes('duplicate column')) throw e;
-    }
-  }
-
-  let ftsOk = false;
+  let stage: BootstrapStage = 'oauth_schema';
+  const start = Date.now();
   try {
-    await db.batch(FTS_BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql)));
-    ftsOk = true;
-    ftsAvailableDbs.add(dbKey);
-  } catch {
-    // Exotic SQLite shim lacking FTS5: fall back to escaped LIKE transparently
-    ftsOk = false;
-  }
+    // Ensure older mcp_oauth_tokens tables have previous_refresh_token_hash before creating idx_mcp_oauth_tokens_prev_rt
+    const oauthInfo = await db.prepare('PRAGMA table_info(mcp_oauth_tokens)').all<{ name: string }>();
+    if (oauthInfo.results.length > 0 && !oauthInfo.results.some((r) => String(r.name) === 'previous_refresh_token_hash')) {
+      await db.prepare('ALTER TABLE mcp_oauth_tokens ADD COLUMN previous_refresh_token_hash TEXT').run();
+    }
 
-  // Migrate older databases that created payment_links prior to 0004
-  const { results } = await db.prepare('PRAGMA table_info(payment_links)').all<{ name: string }>();
-  const cols = new Set(results.map((r) => String(r.name)));
-  if (!cols.has('discount')) {
-    await db.prepare('ALTER TABLE payment_links ADD COLUMN discount INTEGER NOT NULL DEFAULT 0').run();
-  }
-  if (!cols.has('items_json')) {
-    await db.prepare("ALTER TABLE payment_links ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'").run();
-  }
+    stage = 'core_schema';
+    await db.batch(BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql)));
 
-  const [ftsFlagRes, statsRowRes] = await db.batch([
-    db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
-    db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
-  ]);
-  const ftsReady = String((ftsFlagRes.results[0] as { value?: string } | undefined)?.value || '') === '1';
-  const hasStatsRow = statsRowRes.results.length > 0;
+    stage = 'payment_allocation_schema';
+    await db.batch(PAYMENT_ALLOCATION_DDL.map((sql) => db.prepare(sql)));
 
-  const initFollowups: D1PreparedStatement[] = [];
-  if (!hasStatsRow) {
-    initFollowups.push(
-      db.prepare(
-        `INSERT OR IGNORE INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
-         SELECT 1, COUNT(*),
-           COALESCE(SUM(CASE WHEN webhook_status = 'success' THEN 1 ELSE 0 END), 0),
-           COALESCE(SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END), 0)
-         FROM transactions`,
-      ),
-    );
-  }
-  if (ftsOk && !ftsReady) {
-    initFollowups.push(
-      db.prepare("INSERT INTO transactions_fts(transactions_fts) VALUES('rebuild')"),
-      db
-        .prepare(
-          `INSERT INTO settings (key, value, updated_at) VALUES ('fts_v1_ready', '1', ?)
-           ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
-        )
-        .bind(new Date().toISOString()),
-    );
-  }
-  if (initFollowups.length > 0) {
-    await db.batch(initFollowups);
-  }
+    stage = 'staff_schema';
+    await db.batch(STAFF_SCHEMA.map((sql) => db.prepare(sql)));
 
-  initializedDbs.add(dbKey);
+    stage = 'iphone_schema';
+    await db.batch(IPHONE_SCHEMA.map((sql) => db.prepare(sql)));
+
+    stage = 'transactions_schema';
+    const columns = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
+    if (columns.results.length && !columns.results.some(r => r.name === 'exclude_from_report')) {
+      try {
+        await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
+      } catch (e) {
+        if (!String(e).includes('duplicate column')) throw e;
+      }
+    }
+
+    let ftsOk = false;
+    try {
+      await db.batch(FTS_BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql)));
+      ftsOk = true;
+      ftsAvailableDbs.add(dbKey);
+    } catch {
+      // Exotic SQLite shim lacking FTS5: fall back to escaped LIKE transparently
+      ftsOk = false;
+    }
+
+    stage = 'payment_links_schema';
+    // Migrate older databases that created payment_links prior to 0004
+    const { results } = await db.prepare('PRAGMA table_info(payment_links)').all<{ name: string }>();
+    const cols = new Set(results.map((r) => String(r.name)));
+    if (!cols.has('discount')) {
+      await db.prepare('ALTER TABLE payment_links ADD COLUMN discount INTEGER NOT NULL DEFAULT 0').run();
+    }
+    if (!cols.has('items_json')) {
+      await db.prepare("ALTER TABLE payment_links ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'").run();
+    }
+
+    stage = 'stats_read';
+    const [ftsFlagRes, statsRowRes, allocStateRes] = await db.batch([
+      db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
+      db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
+      db.prepare('SELECT id FROM payment_allocation_state WHERE id = 1'),
+    ]);
+    const ftsReady = String((ftsFlagRes.results[0] as { value?: string } | undefined)?.value || '') === '1';
+    const hasStatsRow = statsRowRes.results.length > 0;
+    const hasAllocStateRow = allocStateRes.results.length > 0;
+
+    stage = 'stats_fts_write';
+    const initFollowups: D1PreparedStatement[] = [];
+    if (!hasAllocStateRow) {
+      initFollowups.push(db.prepare(PAYMENT_ALLOCATION_STATE_INIT_SQL));
+    }
+    if (!hasStatsRow) {
+      initFollowups.push(
+        db.prepare(
+          `INSERT OR IGNORE INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
+           SELECT 1, COUNT(*),
+             COALESCE(SUM(CASE WHEN webhook_status = 'success' THEN 1 ELSE 0 END), 0),
+             COALESCE(SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END), 0)
+           FROM transactions`,
+        ),
+      );
+    }
+    if (ftsOk && !ftsReady) {
+      initFollowups.push(
+        db.prepare("INSERT INTO transactions_fts(transactions_fts) VALUES('rebuild')"),
+        db
+          .prepare(
+            `INSERT INTO settings (key, value, updated_at) VALUES ('fts_v1_ready', '1', ?)
+             ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+          )
+          .bind(new Date().toISOString()),
+      );
+    }
+    if (initFollowups.length > 0) {
+      await db.batch(initFollowups);
+    }
+
+    initializedDbs.add(dbKey);
+  } catch (error) {
+    const category = classifyDatabaseError(error);
+    const { message, cause } = extractErrorChain(error);
+    console.error({
+      event: 'pay_personal.d1_bootstrap_failed',
+      stage,
+      category,
+      elapsed_ms: Date.now() - start,
+      message,
+      ...(cause ? { cause } : {}),
+    });
+    if (error && typeof error === 'object') {
+      (error as Record<string, unknown>).bootstrapStage = stage;
+      (error as Record<string, unknown>).bootstrapCategory = category;
+    }
+    throw error;
+  }
 }
 
 function parseOrderItems(raw: unknown): OrderLineItem[] {

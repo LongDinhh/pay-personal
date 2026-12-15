@@ -8,7 +8,7 @@ import {
   reconcilePaymentLinkForTransaction, updateTransaction,
 } from '../src/worker/db';
 import { applySnapshot, backup, planChange, snapshot, validateBackup } from '../src/worker/ledger-backup';
-import { paymentAllocationSchema } from '../src/worker/payment-allocation-schema';
+import { PAYMENT_ALLOCATION_DDL, paymentAllocationSchema } from '../src/worker/payment-allocation-schema';
 import { ingestWebhookJson, parseWebhookPayload, previewDuplicateTransaction } from '../src/worker/pipeline';
 import { createMemoryD1 } from './helpers/d1-sqlite';
 
@@ -29,7 +29,11 @@ describe('Payment allocations', () => {
   it('bootstraps the migration exactly and never advances the historical boundary on a cold start', async () => {
     const normalize = (s: string) => s.replace(/^--.*$/gm, '').replace(/\s+/g, ' ').trim();
     const sql = readFileSync('migrations/0015_payment_allocations.sql', 'utf8');
-    expect(normalize(paymentAllocationSchema.join('\n'))).toEqual(normalize(sql));
+    expect(normalize(paymentAllocationSchema.map((s) => `${s};`).join('\n'))).toEqual(normalize(sql));
+    for (const stmt of PAYMENT_ALLOCATION_DDL) {
+      expect(stmt.trim().endsWith(';')).toBe(false);
+      expect(/^\s*INSERT\b/i.test(stmt)).toBe(false);
+    }
     const db = createMemoryD1();
     await link(db);
     await send(db, { reference_code: 'BANK001' });
