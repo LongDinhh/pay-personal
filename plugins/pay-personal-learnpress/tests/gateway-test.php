@@ -40,12 +40,14 @@ function expect_failure( $operation ) {
 }
 
 class LP_Gateway_Abstract {
-    public $enabled, $title, $description;
+    public $enabled, $title, $description, $order_button_text;
     protected $method_title, $method_description;
     public function __construct() { $this->enabled = $GLOBALS['enabled']; }
     public function is_enabled() { return $this->enabled === 'yes'; }
 }
 class Test_Order {
+    public $owner = 45;
+    public function get_user_id() { return $this->owner; }
     public $status = 'pending', $amount = '120000.00', $currency = 'VND', $completions = 0;
     public function __construct( private int $id ) {}
     public function get_id() { return $this->id; }
@@ -255,4 +257,5 @@ check( ! $order->completions, 'One millisecond late requires review' );
 $links[ $code ]['paid_at'] = iso_ms( $expiry - 1 );
 cron_check( 150 );
 check( $order->completions === 1 && ! isset( $jobs[150] ), 'Timely payment survives a delayed cron' );
+require __DIR__ . '/review-test.php';
 echo "LearnPress offline adapter: $check_count checks passed.\n";

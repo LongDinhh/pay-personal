@@ -191,15 +191,79 @@ final class PPLP_Payment {
                 self::save( $id, $state );
             }
             self::schedule( $id, 60 );
-            if ( 'pending' !== ( $data['status'] ?? null ) || 0 !== ( $data['paid_amount'] ?? null )
-                || ( $data['remaining_amount'] ?? null ) !== $state['amount']
-                || ! array_key_exists( 'paid_at', $data ) || null !== $data['paid_at']
-                || ! array_key_exists( 'matched_tx_id', $data ) || null !== $data['matched_tx_id']
-                || $window['expires'] <= microtime( true ) * 1000 ) {
+            if ( ! self::unpaid( $data, $state, $window ) ) {
                 // Never show a second full-price QR for a partial or settled payment.
                 throw new RuntimeException( self::ERROR );
             }
             return $data['checkout_url'];
+        } );
+    }
+
+    private static function unpaid( array $data, array $state, array $window ): bool {
+        return 'pending' === ( $data['status'] ?? null ) && 0 === ( $data['paid_amount'] ?? null )
+            && ( $data['remaining_amount'] ?? null ) === $state['amount']
+            && array_key_exists( 'paid_at', $data ) && null === $data['paid_at']
+            && array_key_exists( 'matched_tx_id', $data ) && null === $data['matched_tx_id']
+            && $window['expires'] > microtime( true ) * 1000;
+    }
+
+    private static function paid( array $data, array $state, array $window ): bool {
+        $paid_at = self::millis( $data['paid_at'] ?? null );
+        return 'paid' === ( $data['status'] ?? null ) && ( $data['paid_amount'] ?? null ) === $state['amount']
+            && ( $data['remaining_amount'] ?? null ) === 0 && is_int( $data['matched_tx_id'] ?? null )
+            && $data['matched_tx_id'] > 0 && null !== $paid_at && $paid_at <= ( microtime( true ) + 60 ) * 1000
+            && $paid_at <= $window['expires'] && $paid_at >= $window['created'];
+    }
+
+    // Do not expose the QR to guests, staff, or groups of additional learners.
+    public static function owns( $order ): bool {
+        $user = get_current_user_id();
+        if ( $user < 1 || ! $order || ! is_callable( [ $order, 'get_user_id' ] ) ) {
+            return false;
+        }
+        $owner = $order->get_user_id();
+        return ( is_int( $owner ) || is_string( $owner ) ) && (string) $owner === (string) $user
+            && self::METHOD === get_post_meta( $order->get_id(), '_payment_method', true );
+    }
+
+    /**
+     * Read-only student review. Never create a link, acknowledge payment, or change enrollment.
+     * Caller must validate the order-specific nonce and native gateway availability.
+     */
+    public static function review( int $id ): array {
+        return self::locked( $id, static function () use ( $id ) {
+            $state = get_post_meta( $id, self::META, true );
+            if ( ! self::configured() || ! is_array( $state )
+                || ! isset( $state['code'], $state['amount'], $state['slug'], $state['started'], $state['created'], $state['expires'], $state['binding'] )
+                || ! is_string( $state['code'] ) || ! preg_match( '/^PAYLP1[A-F0-9]{18}$/D', $state['code'] )
+                || ! is_int( $state['started'] ) || time() > $state['started'] + DAY_IN_SECONDS
+                || ! ( $order = self::current_order( $id, $state ) ) || ! self::owns( $order )
+                || ! $order->get_order_key() || $state['amount'] !== (int) $order->get_total() ) {
+                return [ 'state' => 'review' ];
+            }
+            // Throttle clicks, not the authenticated cron checks. Never cache a payment URL.
+            $key = 'pplp_review_' . $id;
+            if ( get_transient( $key ) ) {
+                return [ 'state' => 'slow' ];
+            }
+            set_transient( $key, 1, 15 );
+            $data = self::api( $state['code'] );
+            $window = self::verified_window( $data, $state );
+            if ( ! $window || ! ( $order = self::current_order( $id, $state ) ) || ! self::owns( $order ) ) {
+                return [ 'state' => 'review' ];
+            }
+            if ( self::paid( $data, $state, $window ) ) {
+                return [ 'state' => 'received' ];
+            }
+            if ( self::unpaid( $data, $state, $window ) && wp_next_scheduled( self::HOOK, [ $id ] ) ) {
+                return [ 'state' => 'ready', 'url' => $data['checkout_url'], 'expires' => (int) ( $window['expires'] / 1000 ) ];
+            }
+            return [ 'state' => match ( $data['status'] ?? '' ) {
+                'underpaid' => 'partial',
+                'overpaid'  => 'extra',
+                'expired'   => 'expired',
+                default     => 'review',
+            } ];
         } );
     }
 
@@ -231,14 +295,7 @@ final class PPLP_Payment {
                     wp_clear_scheduled_hook( self::HOOK, [ $id ] );
                     return;
                 }
-                if ( 'paid' !== $status || ( $data['paid_amount'] ?? null ) !== $state['amount']
-                    || ( $data['remaining_amount'] ?? null ) !== 0 || ! is_int( $data['matched_tx_id'] ?? null )
-                    || $data['matched_tx_id'] < 1 ) {
-                    return;
-                }
-                $paid_at = self::millis( $data['paid_at'] ?? null );
-                if ( null === $paid_at || $paid_at > ( microtime( true ) + 60 ) * 1000
-                    || $paid_at > $window['expires'] || $paid_at < $window['created'] ) {
+                if ( ! self::paid( $data, $state, $window ) ) {
                     return;
                 }
                 $order = self::current_order( $id, $state );

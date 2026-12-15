@@ -1,0 +1,157 @@
+/* No global checkout resets: do not recolor other gateways or change the merchant's theme. */
+.pplp-note,
+.pplp-panel,
+#checkout-payment #learn-press-payment-method-pay-personal-lp {
+    --pplp-ink: #15352f;
+    --pplp-brand: #086252;
+    --pplp-line: #bbd7cf;
+    box-sizing: border-box;
+    color: var(--pplp-ink);
+    font: 400 16px/1.48 system-ui, sans-serif;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+#learn-press-checkout-form .pplp-note {
+    margin: 5px 0 15px;
+    width: 100%;
+}
+#learn-press-checkout-form .pplp-note summary {
+    padding: 11px 13px;
+    min-height: 44px;
+    border-radius: 9px;
+    border: 1px solid var(--pplp-line);
+    color: var(--pplp-ink);
+    background: #fff;
+    box-sizing: border-box;
+    font-size: 15px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+#learn-press-checkout-form .pplp-note textarea { min-height: 88px; font: inherit; }
+#checkout-payment #learn-press-payment-method-pay-personal-lp {
+    border: 1px solid var(--pplp-line);
+    border-radius: 13px;
+    background: #fff;
+}
+#checkout-payment #learn-press-payment-method-pay-personal-lp.selected { border-color: var(--pplp-brand); }
+#checkout-payment #learn-press-payment-method-pay-personal-lp > label {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    box-sizing: border-box;
+    background: #fff;
+    color: var(--pplp-ink);
+    font-weight: 650;
+    line-height: 1.4;
+    cursor: pointer;
+}
+#checkout-payment #learn-press-payment-method-pay-personal-lp.selected > label {
+    background: #e1f6ef;
+    border-radius: 12px 12px 0 0;
+}
+#checkout-payment #learn-press-payment-method-pay-personal-lp > label input {
+    flex: none;
+    margin: 0 10px 0 0;
+    accent-color: var(--pplp-brand);
+}
+#checkout-payment #learn-press-payment-method-pay-personal-lp .payment-method-form {
+    padding: 0;
+    background: transparent;
+}
+#checkout-payment .pplp-guide { padding: 13px 16px 15px; font: 400 15px/1.48 system-ui, sans-serif; }
+#checkout-payment .pplp-total { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+#checkout-payment .pplp-total strong { color: var(--pplp-brand); font-size: 18px; font-variant-numeric: tabular-nums; }
+#checkout-payment .pplp-guide ol { padding: 0 0 0 1.35em; margin: 0; list-style: decimal; }
+#checkout-payment .pplp-guide ol > li { padding: 0 0 0 3px; margin: 7px 0 0; list-style: decimal; color: var(--pplp-ink); }
+#checkout-payment .pplp-guide li::marker { font-weight: 700; color: var(--pplp-brand); }
+.pplp-panel {
+    margin: 16px 0 22px;
+    padding: clamp(14px, 3vw, 22px);
+    background: #f1faf7;
+    border: 1px solid var(--pplp-line);
+    border-radius: 14px;
+}
+.pplp-panel .pplp-eyebrow { color: var(--pplp-brand); font-size: 14px; font-weight: 650; }
+.pplp-panel .pplp-title { font-weight: 720; font-size: 20px; margin-top: 5px; line-height: 1.25; }
+.pplp-panel p { font: inherit; color: inherit; margin: 7px 0 0; }
+.pplp-panel small { display: block; font-size: 14px; margin-top: 5px; }
+.pplp-panel .pplp-review { margin: 0; }
+#checkout-payment #learn-press-checkout-place-order.pplp-selected,
+.pplp-panel .pplp-btn {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 48px;
+    height: auto;
+    padding: 12px 16px;
+    color: #fff;
+    background: #086252;
+    border-radius: 10px;
+    border: 1px solid #086252;
+    font: 650 16px/1.42 system-ui, sans-serif;
+    text-align: center;
+    text-decoration: none;
+    text-transform: none;
+    white-space: normal;
+    cursor: pointer;
+}
+.pplp-panel .pplp-btn { margin: 13px 0 0; }
+.pplp-panel[data-state=ready] .pplp-review button { background: #fff; color: #086252; }
+.pplp-feedback:not(:empty) { display: block; font-weight: 650; margin-top: 10px; color: #086252; }
+.pplp-panel .pplp-btn:focus-visible,
+.pplp-note summary:focus-visible,
+#checkout-payment #learn-press-checkout-place-order.pplp-selected:focus-visible,
+#checkout-payment #learn-press-payment-method-pay-personal-lp > label:focus-within {
+    outline: 3px solid #1e56c4;
+    outline-offset: 3px;
+}
+/* Keep the selected CTA legible under LearnPress's default orange half-opacity hover. */
+#checkout-payment #checkout-order-action button.pplp-selected:hover,
+.pplp-panel .pplp-btn:hover {
+    background: #064c40;
+    color: #fff;
+    opacity: 1;
+    border-color: #064c40;
+}
+.pplp-panel[data-state=ready] .pplp-review button:hover { color: #fff; background: #064c40; }
+.pplp-panel[data-state=ready] .pplp-btn[hidden] { display: none; }
+/* LearnPress uses a 768px minimum table width; contain our bill and receipt on phones. */
+#learn-press-checkout-form.pplp-active #checkout-order .course-name a {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+    #learn-press-checkout-form.pplp-active #checkout-order table.lp-list-table,
+    .pplp-panel + .lp-table-wrap table.order_details,
+    .lp-content-area:has(.pplp-panel) table.order-table-details {
+        width: 100%;
+        min-width: 0;
+        font-size: 15px;
+        line-height: 1.5;
+    }
+    #learn-press-checkout-form.pplp-active #checkout-order .lp-list-table :is(td, th),
+    .pplp-panel + .lp-table-wrap table.order_details :is(td, th),
+    .lp-content-area:has(.pplp-panel) table.order-table-details :is(td, th) {
+        padding: 9px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        min-width: 0;
+    }
+    #learn-press-checkout-form.pplp-active #checkout-order .lp-list-table td.course-thumbnail {
+        width: 1px;
+        padding: 0;
+        visibility: hidden;
+    }
+    #learn-press-checkout-form.pplp-active #checkout-order .course-thumbnail img { display: none; }
+    .pplp-panel + .lp-table-wrap table.order_details th { width: 35%; }
+}
+/* Align the price as one amount, including the currency symbol. */
+#learn-press-checkout-form.pplp-active #checkout-order .lp-list-table td.col-number,
+.lp-content-area:has(.pplp-panel) table.order-table-details :is(.order-item, tfoot tr) > td:last-child:not([colspan]) {
+    width: 1%;
+    text-align: right;
+    white-space: nowrap;
+}
