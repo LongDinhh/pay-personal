@@ -27,6 +27,8 @@ export interface Env {
   ADMIN_ALLOWED_EMAILS?: string;
   GOOGLE_TTS_API_KEY?: string;
   CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_AI_CATALOG_TOKEN?: string;
   WORKER_NAME?: string;
   UPSTREAM_REPO?: string;
 }

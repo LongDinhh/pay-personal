@@ -1,3 +1,4 @@
+import { buildWorkersChatInput } from './ai-model-registry';
 import { resolveAiTuning } from '../shared/ai-config';
 import { DEFAULT_AI_MODEL } from '../shared/ai-model';
 import { escapeHtml, sendTelegramMessage } from './dispatcher';
@@ -35,6 +36,7 @@ export function buildParserAiStatus(env: { AI?: unknown }, settings: AppSettings
     ai_provider: settings.ai_provider,
     ai_model: settings.ai_model,
     ...resolveAiTuning(settings),
+    ai_fallback_models: settings.ai_fallback_models ?? [],
     ai_custom_text_model: settings.ai_custom_text_model,
     ai_workers_fallback: settings.ai_workers_fallback,
   };
@@ -362,7 +364,9 @@ export async function classifyWithWorkersAi(params: {
         maxTokens: tuning.ai_max_tokens,
         temperature: 0,
         jsonMode: tuning.ai_json_mode,
-        timeoutMs: tuning.ai_timeout_ms,
+        // Reserve part of the shared deadline for the Workers AI failover.
+        timeoutMs: customSettings.ai_workers_fallback !== false && params.ai
+          ? Math.floor(tuning.ai_timeout_ms / 2) : tuning.ai_timeout_ms,
         allowLocal: params.allowLocal,
       });
 
@@ -376,6 +380,9 @@ export async function classifyWithWorkersAi(params: {
           customPrefixes: params.customPrefixes,
           fallback: params.fallback,
         });
+        if (!applied.usedAi || (data.is_transaction && !applied.result.is_transaction)) {
+          throw new Error(applied.aiReason || 'Invalid AI transaction classification');
+        }
         return {
           ...applied,
           providerUsed: 'openai_compatible',
@@ -419,72 +426,45 @@ export async function classifyWithWorkersAi(params: {
     };
   }
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const aiRunner = params.ai as unknown as {
-      run(model: string, input: Record<string, unknown>): Promise<unknown>;
-    };
-    const aiPromise = aiRunner.run(selectedModel, {
-      messages: [
+  const models = [...new Set([selectedModel, ...(params.settings?.ai_fallback_models ?? [])])].slice(0, 4);
+  const errors: string[] = customErrorMsg ? [customErrorMsg] : [];
+  let lastRaw: string | undefined;
+  let lastModel = selectedModel;
+  // One shared deadline, with reserved time for remaining candidates.
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    const remaining = tuning.ai_timeout_ms - (Date.now() - t0);
+    if (remaining <= 0) break;
+    lastModel = model;
+    lastRaw = undefined;
+    const attemptMs = Math.max(1, Math.floor(remaining / (models.length - i)));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const runner = params.ai as unknown as { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+      const request = buildWorkersChatInput(model, [
         { role: 'system', content: promptUsed.system },
         { role: 'user', content: promptUsed.user },
-      ],
-      temperature: 0,
-      max_tokens: tuning.ai_max_tokens,
-      ...(tuning.ai_json_mode ? { response_format: { type: 'json_object' } } : {}),
-    });
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Workers AI timeout')), tuning.ai_timeout_ms);
-    });
-
-    const rawOutputObj = await Promise.race([aiPromise, timeoutPromise]);
-    const extracted = extractOpenAiTextAndJson(rawOutputObj);
-    const rawOutput = formatRawAiOutput(extracted.json || extracted.text || rawOutputObj);
-    const data = extracted.json as AiClassifierPayload | null;
-    if (!data || typeof data.is_transaction !== 'boolean') {
-      return {
-        result: params.fallback,
-        usedAi: false,
-        aiError: customErrorMsg || 'Workers AI trả về JSON không đúng cấu trúc phân loại',
-        providerUsed: 'none',
-        modelUsed: selectedModel,
-        promptUsed,
-        rawOutput,
-        latencyMs: Math.max(1, Date.now() - t0),
-      };
-    }
-
-    const applied = applyClassifiedPayload({
-      data,
-      sender: params.sender,
-      text: params.text,
-      customPrefixes: params.customPrefixes,
-      fallback: params.fallback,
-    });
-    return {
-      ...applied,
-      aiError: customErrorMsg,
-      providerUsed: customErrorMsg ? 'workers_ai_fallback' : 'workers_ai',
-      modelUsed: selectedModel,
-      promptUsed,
-      rawOutput,
-      latencyMs: Math.max(1, Date.now() - t0),
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn('[pay-personal] Workers AI fallback error:', msg);
-    return {
-      result: params.fallback,
-      usedAi: false,
-      aiError: customErrorMsg ? `${customErrorMsg} | Workers AI: ${msg}` : msg,
-      providerUsed: 'none',
-      modelUsed: selectedModel,
-      promptUsed,
-      latencyMs: Math.max(1, Date.now() - t0),
-    };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+      ], { maxTokens: tuning.ai_max_tokens, temperature: 0, jsonMode: tuning.ai_json_mode });
+      const raw = await Promise.race([runner.run(model, request), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Workers AI timeout')), attemptMs);
+      })]);
+      const extracted = extractOpenAiTextAndJson(raw);
+      lastRaw = formatRawAiOutput(extracted.json || extracted.text || raw);
+      const data = extracted.json as AiClassifierPayload | null;
+      if (!data || typeof data.is_transaction !== 'boolean') throw new Error('Workers AI trả về JSON không đúng cấu trúc phân loại');
+      // Invalid positive classifications may fall back, but explicit non-transactions must not.
+      const applied = applyClassifiedPayload({ data, sender: params.sender, text: params.text, customPrefixes: params.customPrefixes, fallback: params.fallback });
+      if (!applied.usedAi) throw new Error(applied.aiReason || 'Invalid AI classification');
+      if (data.is_transaction && !applied.result.is_transaction && models.length > 1) throw new Error('Invalid AI transaction amount');
+      return { ...applied, aiError: errors.length ? errors.join(' | ') : undefined,
+        providerUsed: customErrorMsg || i > 0 ? 'workers_ai_fallback' : 'workers_ai',
+        modelUsed: model, promptUsed, rawOutput: lastRaw, latencyMs: Math.max(1, Date.now() - t0) };
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    } finally { if (timer !== undefined) clearTimeout(timer); }
   }
+  return { result: params.fallback, usedAi: false, aiError: errors.join(' | ') || 'Workers AI timeout',
+    providerUsed: 'none', modelUsed: lastModel, promptUsed, rawOutput: lastRaw, latencyMs: Math.max(1, Date.now() - t0) };
 }
 
 export async function generateRegexRuleWithWorkersAi(params: {
@@ -600,14 +580,10 @@ export async function generateRegexRuleWithWorkersAi(params: {
       const aiRunner = params.ai as unknown as {
         run(model: string, input: Record<string, unknown>): Promise<unknown>;
       };
-      const aiPromise = aiRunner.run(selectedModel, {
-        messages: [
-          { role: 'system', content: ruleGenSystem },
-          { role: 'user', content: promptUsed },
-        ],
-        temperature: 0.1,
-        max_tokens: 900,
-      });
+      const aiPromise = aiRunner.run(selectedModel, buildWorkersChatInput(selectedModel, [
+        { role: 'system', content: ruleGenSystem },
+        { role: 'user', content: promptUsed },
+      ], { temperature: 0.1, maxTokens: 900, jsonMode: false }));
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Workers AI timeout')), tuning.ai_regex_timeout_ms);
       });

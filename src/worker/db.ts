@@ -1,4 +1,4 @@
-import { resolveAiTuning, validateAiTuning } from '../shared/ai-config';
+import { resolveAiTuning, validateAiTuning, validateAiFallbackModels, readAiFallbackModels } from '../shared/ai-config';
 import { IPHONE_SCHEMA } from './iphone-schema';
 import { STAFF_SCHEMA } from './staff-schema';
 import { PAYMENT_ALLOCATION_DDL, PAYMENT_ALLOCATION_STATE_INIT_SQL } from './payment-allocation-schema';
@@ -1239,6 +1239,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       ? map.get('ai_fallback_enabled') === 'true'
       : true,
     ai_model: map.get('ai_model')?.trim() || DEFAULT_AI_MODEL,
+    ai_fallback_models: readAiFallbackModels(map.get('ai_fallback_models')),
     ...resolveAiTuning({ ai_timeout_ms: Number(map.get('ai_timeout_ms')), ai_max_tokens: Number(map.get('ai_max_tokens')), ai_regex_timeout_ms: Number(map.get('ai_regex_timeout_ms')), ai_json_mode: map.has('ai_json_mode') ? map.get('ai_json_mode') === 'true' : undefined }),
     ai_provider: map.get('ai_provider') === 'openai_compatible' ? 'openai_compatible' : 'workers_ai',
     ai_custom_base_url: map.get('ai_custom_base_url') ?? '',
@@ -1371,6 +1372,7 @@ export async function updateSettings(
     entries.push(['ai_fallback_enabled', patch.ai_fallback_enabled ? 'true' : 'false']);
   }
   for (const [key, value] of Object.entries(validateAiTuning({ ...patch }))) entries.push([key, String(value)]);
+  if (patch.ai_fallback_models !== undefined) entries.push(['ai_fallback_models', JSON.stringify(validateAiFallbackModels(patch.ai_fallback_models))]);
   if (patch.ai_model !== undefined) {
     if (typeof patch.ai_model !== 'string') {
       throw new Error('Tên model Workers AI không hợp lệ');

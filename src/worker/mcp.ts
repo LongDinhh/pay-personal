@@ -1,4 +1,5 @@
-import { resolveAiTuning, validateAiTuning, validateWorkersModel } from '../shared/ai-config';
+import { discoverWorkersModels } from './ai-model-registry';
+import { resolveAiTuning, validateAiTuning, validateWorkersModel, validateAiFallbackModels } from '../shared/ai-config';
 import { publicEndpoint } from './direct-webhooks';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
 import {
@@ -69,7 +70,6 @@ import {
   classifyWithWorkersAi,
   generateRegexRuleWithWorkersAi,
   isAiRuntimeAvailable,
-  RECOMMENDED_WORKERS_AI_MODELS,
 } from './ai-classifier';
 import {
   fetchOpenAiCompatibleModels,
@@ -201,6 +201,7 @@ export interface PublicMcpSettingsView {
   ai_max_tokens?: number;
   ai_json_mode?: boolean;
   ai_regex_timeout_ms?: number;
+  ai_fallback_models?: string[];
   ai_provider: AiProviderMode;
   ai_custom_base_url: string;
   has_ai_custom_api_key: boolean;
@@ -255,6 +256,7 @@ function toPublicMcpSettings(s: AppSettings, canWrite = s.mcp_allow_write): Publ
     ai_fallback_enabled: s.ai_fallback_enabled,
     ai_model: s.ai_model,
     ...resolveAiTuning(s),
+    ai_fallback_models: s.ai_fallback_models ?? [],
     ai_provider: s.ai_provider,
     ai_custom_base_url: s.ai_custom_base_url,
     has_ai_custom_api_key: Boolean(s.ai_custom_api_key),
@@ -651,6 +653,7 @@ export const MCP_TOOLS: McpToolDef[] = [
         ai_max_tokens: { type: 'integer', minimum: 128, maximum: 4096 },
         ai_json_mode: { type: 'boolean' },
         ai_regex_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+        ai_fallback_models: { type: 'array', items: { type: 'string' }, maxItems: 3 },
 
       },
       additionalProperties: false,
@@ -1205,6 +1208,7 @@ export const MCP_TOOLS: McpToolDef[] = [
         ai_max_tokens: { type: 'integer', minimum: 128, maximum: 4096 },
         ai_json_mode: { type: 'boolean' },
         ai_regex_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+        ai_fallback_models: { type: 'array', items: { type: 'string' }, maxItems: 3 },
 
         ai_custom_base_url: { type: 'string' },
         ai_custom_api_key: { type: 'string' },
@@ -1947,7 +1951,7 @@ async function executeMcpTool(
           draftRule = dr.rule;
         }
 
-        const previewSettings = { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override) } : {}), ai_fallback_telegram_notify: false };
+        const previewSettings = { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override), ai_fallback_models: [] } : {}), ...(args.ai_fallback_models !== undefined ? { ai_fallback_models: validateAiFallbackModels(args.ai_fallback_models) } : {}), ai_fallback_telegram_notify: false };
         const payloadVal = hasPayloadObj ? args.payload : text;
         const evalRes = await evaluateNotificationPipeline({
           waitUntil,
@@ -3115,10 +3119,12 @@ async function executeMcpTool(
         const action = typeof args.action === 'string' ? args.action.trim() : '';
 
         if (action === 'list_models') {
+          const catalog = await discoverWorkersModels(env);
           const out: Record<string, unknown> = {
             action,
             ai_status: buildParserAiStatus(env, settings),
-            workers_ai_models: [...RECOMMENDED_WORKERS_AI_MODELS],
+            workers_ai_models: catalog.models.map(m => m.id),
+            workers_ai_catalog: catalog,
           };
           const targetBaseUrl = (
             typeof args.base_url === 'string' ? args.base_url : settings.ai_custom_base_url
@@ -3147,6 +3153,7 @@ async function executeMcpTool(
 
         if (action === 'configure') {
           const patch: Partial<AppSettings> = validateAiTuning(args);
+          if (args.ai_fallback_models !== undefined) patch.ai_fallback_models = validateAiFallbackModels(args.ai_fallback_models);
           if (args.ai_fallback_enabled !== undefined) patch.ai_fallback_enabled = Boolean(args.ai_fallback_enabled);
           if (args.ai_provider !== undefined) {
             if (args.ai_provider !== 'workers_ai' && args.ai_provider !== 'openai_compatible') {
@@ -3207,7 +3214,7 @@ async function executeMcpTool(
             subject: typeof args.subject === 'string' ? args.subject : undefined,
             ownerId: typeof args.owner_id === 'string' ? args.owner_id : 'default',
             aiMode: 'force',
-            settings: { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override) } : {}), ai_fallback_telegram_notify: false },
+            settings: { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override), ai_fallback_models: [] } : {}), ...(args.ai_fallback_models !== undefined ? { ai_fallback_models: validateAiFallbackModels(args.ai_fallback_models) } : {}), ai_fallback_telegram_notify: false },
           });
           return {
             result: toolOk({
