@@ -106,10 +106,10 @@ import {
 export type SettingsSection = 'accounts' | 'receipt' | 'alerts' | 'parser' | 'security' | 'data' | 'personalize' | 'shortcuts' | 'advanced';
 
 const AI_MODEL_OPTIONS = [
-  { value: '@cf/meta/llama-3.1-8b-instruct-fp8', label: 'Tiêu chuẩn (Nhanh, nhẹ)' },
-  { value: DEFAULT_AI_MODEL, label: 'Gọn nhẹ (Tốc độ cao)' },
+  { value: DEFAULT_AI_MODEL, label: 'Mặc định' },
   { value: '@cf/google/gemma-3-12b-it', label: 'Hiểu tiếng Việt chi tiết' },
-  { value: '@cf/qwen/qwen3-30b-a3b-fp8', label: 'Độ chính xác cao nhất' },
+  { value: '@cf/qwen/qwen3.8-27b', label: 'Qwen 3.8 27B' },
+  { value: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B' },
 ] as const;
 
 interface OpenAiProviderPreset {
