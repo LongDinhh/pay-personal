@@ -558,7 +558,7 @@ export function DashboardView({
         </div>
 
         <div className="panel-body">
-          <p className="panel-sub">{chartStats.compressed ? 'Đơn vị đồng · Thang logarit để dễ so sánh các khoản nhỏ.' : 'Đơn vị đồng'}</p>
+          <p className="panel-sub">{chartStats.compressed ? 'Đơn vị đồng · Không tính chuyển nội bộ đã xác nhận · Thang logarit.' : 'Đơn vị đồng · Không tính chuyển nội bộ đã xác nhận'}</p>
           <div className="cashflow-svg-wrap">
             <svg
               className="cashflow-svg"

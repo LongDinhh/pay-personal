@@ -13,6 +13,9 @@ export const tables = {
   payment_links:
     'id,slug,order_code,title,customer_name,expected_amount,paid_amount,discount,items_json,status,bank_code,bank_bin,bank_name,account_number,account_holder,matched_tx_id,expires_at,paid_at,created_at,updated_at',
   payment_allocations: 'transaction_id,payment_link_id,amount,created_at',
+  internal_transfer_groups: 'id,name,window_minutes,auto_match,auto_since,created_at',
+  internal_transfer_members: 'account_id,group_id,identity',
+  internal_transfer_pairs: 'id,group_id,debit_id,credit_id,status,evidence,reason,prior_debit,prior_credit,created_at,updated_at',
 };
 export const order = Object.keys(tables) as (keyof typeof tables)[];
 export type Row = Record<string, string | number | null>;
@@ -36,6 +39,9 @@ export const tableNames: Record<keyof Snapshot, string> = {
   debt_payments: 'Lần thanh toán',
   payment_links: 'Link thu tiền',
   payment_allocations: 'Khoản thu theo đơn',
+  internal_transfer_groups: 'Nhóm tài khoản',
+  internal_transfer_members: 'Tài khoản trong nhóm',
+  internal_transfer_pairs: 'Các cặp chuyển nội bộ',
 };
 export type FullBackupPayload = {
   format: 'pay-personal-backup';
@@ -106,6 +112,17 @@ export function resetSelection(before: Snapshot, groups: ResetGroup[]): Snapshot
     result.transaction_tag_links = [];
   }
   const ids = new Set(result.transactions.map((tx) => tx.id));
+  const removedPairs = result.internal_transfer_pairs.filter(p=>!ids.has(p.debit_id)||!ids.has(p.credit_id));
+  if (removedPairs.length) {
+    const prior = new Map<Row['id'],Row['exclude_from_report']>();
+    for (const p of removedPairs) if (p.status === 'matched') {
+      prior.set(p.debit_id,p.prior_debit);
+      prior.set(p.credit_id,p.prior_credit);
+    }
+    result.transactions = result.transactions.map(tx=>prior.has(tx.id)
+      ? {...tx,exclude_from_report:prior.get(tx.id)!} : tx);
+    result.internal_transfer_pairs = result.internal_transfer_pairs.filter(p=>ids.has(p.debit_id)&&ids.has(p.credit_id));
+  }
   if (result.payment_links.some((link) => link.matched_tx_id != null && !ids.has(link.matched_tx_id)) ||
       result.payment_allocations.some((a) => !ids.has(a.transaction_id))) {
     throw Error('Có giao dịch gắn đơn hàng. Chọn thêm nhóm link thu tiền hoặc giữ lại giao dịch.');

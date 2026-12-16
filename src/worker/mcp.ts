@@ -1,3 +1,7 @@
+import {
+  decideInternalTransfer, getAccountGroups, listInternalTransfers, reconcileInternalTransfers,
+  saveAccountGroup, updateReportVisibility,
+} from './internal-transfers';
 import { discoverWorkersModels } from './ai-model-registry';
 import { resolveAiTuning, validateAiTuning, validateWorkersModel, validateAiFallbackModels } from '../shared/ai-config';
 import { publicEndpoint } from './direct-webhooks';
@@ -429,7 +433,38 @@ function toolErr(message: string) {
   };
 }
 
+function transferTool(
+  name: string, title: string, description: string, readOnlyHint: boolean,
+  properties: Record<string, unknown>, required: string[] = [],
+): McpToolDef {
+  return {name,title,description,inputSchema:{type:'object',properties,required,additionalProperties:false},
+    annotations:{readOnlyHint,destructiveHint:false}};
+}
+const transferPairId = {type:'integer',minimum:1};
+
 export const MCP_TOOLS: McpToolDef[] = [
+  transferTool('manage_account_groups','Quản lý nhóm tài khoản',
+    'Liệt kê hoặc lưu nhóm tài khoản đã đăng ký. Một tài khoản chỉ thuộc một nhóm. Tự ghép mặc định tắt.',
+    false,{action:{type:'string',enum:['list','save']},group_id:{type:'string'},name:{type:'string',maxLength:80},
+      account_ids:{type:'array',items:transferPairId,maxItems:20}, window_minutes:{type:'integer',minimum:1,maximum:60,default:5},
+      auto_match:{type:'boolean',default:false}},['action']),
+  transferTool('list_internal_transfers','Xem đối soát chuyển nội bộ',
+    'Liệt kê các cặp đang chờ, đã xác nhận hoặc đã từ chối; chỉ hiện bốn số cuối tài khoản.',
+    true,{status:{type:'string',enum:['pending','matched','rejected']},before_id:transferPairId,limit:{type:'integer',minimum:1,maximum:100}}),
+  transferTool('reconcile_internal_transfers','Xem trước hoặc tạo đề xuất đối soát',
+    'Mặc định chỉ xem trước. Áp dụng với preview_revision và preview_fingerprint chỉ tạo đề xuất, không ẩn giao dịch lịch sử.',
+    false,{group_id:{type:'string'},from:{type:'string',format:'date-time'},to:{type:'string',format:'date-time'},
+      dry_run:{type:'boolean',default:true},preview_revision:{type:'integer',minimum:0},preview_fingerprint:{type:'string',maxLength:64}},['group_id','from','to']),
+  transferTool('confirm_internal_transfer','Xác nhận chuyển nội bộ',
+    'Xác nhận cặp pending và ẩn cả hai khỏi thu/chi; không thay đổi số dư hay xóa giao dịch.',
+    false,{id:transferPairId},['id']),
+  transferTool('reject_internal_transfer','Từ chối hoặc hủy ghép',
+    'Từ chối cặp pending hoặc hủy cặp matched. Khôi phục trạng thái hiển thị trước khi ghép.',
+    false,{id:transferPairId},['id']),
+  transferTool('update_transaction_report_visibility','Đổi hiển thị giao dịch trong báo cáo',
+    'Đổi cờ báo cáo của một giao dịch. Không được hiện riêng một vế đang ghép chuyển nội bộ.',
+    false,{transaction_id:transferPairId,exclude_from_report:{type:'boolean'}},['transaction_id','exclude_from_report']),
+
   {
     name: 'get_profile',
     title: 'Hồ sơ tài khoản kết nối',
@@ -1257,6 +1292,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroupDef[] = [
       'ingest_notification',
       'verify_transfer_receipt',
       'record_manual_transaction',
+      'manage_account_groups', 'list_internal_transfers', 'reconcile_internal_transfers',
+      'confirm_internal_transfer', 'reject_internal_transfer', 'update_transaction_report_visibility',
     ],
     approxTokens: 1250,
   },
@@ -1623,7 +1660,9 @@ async function executeMcpTool(
     };
   }
 
-  if (!def.annotations.readOnlyHint && !effectiveAllowWrite) {
+  const transferReadOnly = (name === 'manage_account_groups' && args.action === 'list')
+    || (name === 'reconcile_internal_transfers' && args.dry_run !== false);
+  if (!def.annotations.readOnlyHint && !transferReadOnly && !effectiveAllowWrite) {
     const reason = !settings.mcp_allow_write
       ? `Công cụ "${name}" bị chặn vì MCP đang bật chế độ Chỉ đọc (mcp_allow_write = false). Hãy bật quyền Ghi trong trang MCP cho AI điều khiển nếu muốn cho phép thao tác này.`
       : `Công cụ "${name}" bị chặn vì OAuth token hiện tại chỉ có quyền Chỉ đọc (scope mcp:read, thiếu mcp:write). Hãy cấp quyền mcp:write khi uỷ quyền OAuth để thực hiện thao tác này.`;
@@ -1636,6 +1675,20 @@ async function executeMcpTool(
 
   try {
     switch (name) {
+      case 'manage_account_groups':
+        if (args.action === 'list') return {result:toolOk(await getAccountGroups(env.DB))};
+        if (args.action === 'save') return {result:toolOk(await saveAccountGroup(env.DB,args))};
+        return {result:toolErr('action phải là list hoặc save')};
+      case 'list_internal_transfers':
+        return {result:toolOk(await listInternalTransfers(env.DB,args))};
+      case 'reconcile_internal_transfers':
+        return {result:toolOk(await reconcileInternalTransfers(env.DB,args))};
+      case 'confirm_internal_transfer':
+        return {result:toolOk(await decideInternalTransfer(env.DB,args,'matched'))};
+      case 'reject_internal_transfer':
+        return {result:toolOk(await decideInternalTransfer(env.DB,args,'rejected'))};
+      case 'update_transaction_report_visibility':
+        return {result:toolOk(await updateReportVisibility(env.DB,args))};
       case 'get_profile': {
         const id = await getOrCreateStableProfileId(env.DB);
         const nameLabel = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';

@@ -1,3 +1,4 @@
+import { INTERNAL_TRANSFER_DDL, INTERNAL_TRANSFER_GUARDS } from './internal-transfer-schema';
 import { resolveAiTuning, validateAiTuning, validateAiFallbackModels, readAiFallbackModels } from '../shared/ai-config';
 import { IPHONE_SCHEMA } from './iphone-schema';
 import { STAFF_SCHEMA } from './staff-schema';
@@ -641,6 +642,8 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
         if (!String(e).includes('duplicate column')) throw e;
       }
     }
+
+    await db.batch([...INTERNAL_TRANSFER_DDL, ...INTERNAL_TRANSFER_GUARDS].map(sql => db.prepare(sql)));
 
     let ftsOk = false;
     try {

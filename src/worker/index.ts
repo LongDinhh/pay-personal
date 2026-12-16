@@ -1,3 +1,7 @@
+import {
+  decideInternalTransfer, getAccountGroups, listInternalTransfers, reconcileInternalTransfers,
+  runInternalTransferMatching, saveAccountGroup, TransferInputError, updateReportVisibility,
+} from './internal-transfers';
 import { validateAiTuning, validateWorkersModel } from '../shared/ai-config';
 import { creditCardsRequest } from './credit-cards-db';
 import { preciousRequest } from './precious';
@@ -1969,6 +1973,32 @@ async function handleVisionVerifyReceipt(params: {
   await ensureSchema(env.DB);
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
 
+  if (path === '/api/admin/internal-transfers') {
+    if (!isSameOriginMutation(request,url.origin)) return json({error:'Yêu cầu khác nguồn.'},403);
+    try {
+      if (method === 'GET') {
+        const beforeId=url.searchParams.get('before_id');
+        const [groups,pairs]=await Promise.all([
+          getAccountGroups(env.DB),
+          listInternalTransfers(env.DB,{ status:url.searchParams.get('status') ?? 'pending',
+            ...(beforeId ? {before_id:Number(beforeId)} : {}) }),
+        ]);
+        return json({data:{...groups,...pairs}});
+      }
+      if (method !== 'POST') return json({error:'Phương thức không được hỗ trợ.'},405);
+      const body=await readJsonBody(request,8192);
+      const result = body.action==='save_group' ? await saveAccountGroup(env.DB,body)
+        : body.action==='reconcile' ? await reconcileInternalTransfers(env.DB,body)
+        : body.action==='confirm' ? await decideInternalTransfer(env.DB,body,'matched')
+        : body.action==='reject' ? await decideInternalTransfer(env.DB,body,'rejected')
+        : body.action==='visibility' ? await updateReportVisibility(env.DB,body) : null;
+      return result ? json({data:result}) : json({error:'Thao tác không hợp lệ.'},400);
+    } catch(error) {
+      if(error instanceof TransferInputError) return json({error:error.message},400);
+      throw error;
+    }
+  }
+
   if (path === '/api/admin/iphone-devices' || path.startsWith('/api/admin/iphone-devices/')) {
     if (!isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu khác nguồn.' }, 403);
     const [status, result] = await iphoneAdmin(env.DB, method, path,
@@ -2356,6 +2386,9 @@ async function handleVisionVerifyReceipt(params: {
       try {
         updateRes = await updateTransaction(env.DB, txId, body);
       } catch (err) {
+        if (String(err).includes('internal_transfer_conflict')) {
+          return json({ error: 'Hãy hủy ghép chuyển nội bộ trước khi đổi tài khoản, số tiền, ngày, chiều hoặc trạng thái hiện của giao dịch.' }, 409);
+        }
         if (String(err).includes('debt_link_invalid')) {
           return json({ error: 'Không thể đổi số tiền hoặc chiều thu chi khi đã gắn với sổ vay nợ' }, 400);
         }
@@ -4196,6 +4229,7 @@ const worker = {
       }),
       finishTelegramQrSessions(env.DB).catch(() => console.warn("[telegram] QR cleanup failed")),
       pruneExpiredAuthArtifacts(env.DB),
+      runInternalTransferMatching(env.DB).catch(() => console.warn("[internal-transfer] sweep failed")),
     ]).then(() => syncRealtimeAlarmFromDb(env));
     if (ctx?.waitUntil) ctx.waitUntil(work);
     await work;

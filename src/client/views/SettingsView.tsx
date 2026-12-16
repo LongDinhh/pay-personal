@@ -1,3 +1,4 @@
+import InternalTransfers from '../components/InternalTransfers';
 import { resolveAiTuning } from '../../shared/ai-config';
 import { NamedStaffPanel } from '../components/NamedStaffPanel';
 import { PreferencesContext, PreferencesPanel } from '../components/PreferencesPanel';
@@ -3265,6 +3266,7 @@ export function SettingsView({
 
         {subTab === 'parser' && (
           <>
+            <InternalTransfers />
             <ReportRules rules={reportRules} onChange={setReportRules} onSaved={rules => {
               setReportRules(rules);
               setSettings(prev => prev && { ...prev, report_exclude_rules: rules });
