@@ -1,3 +1,4 @@
+import { validateAiTuning, validateWorkersModel } from '../shared/ai-config';
 import { creditCardsRequest } from './credit-cards-db';
 import { preciousRequest } from './precious';
 import { publicEndpoint } from './direct-webhooks';
@@ -3009,6 +3010,10 @@ async function handleVisionVerifyReceipt(params: {
       draft_ai?: {
         ai_provider?: AiProviderMode;
         ai_model?: string;
+        ai_timeout_ms?: number;
+        ai_max_tokens?: number;
+        ai_json_mode?: boolean;
+        ai_regex_timeout_ms?: number;
         ai_custom_base_url?: string;
         ai_custom_api_key?: string;
         ai_custom_text_model?: string;
@@ -3057,8 +3062,11 @@ async function handleVisionVerifyReceipt(params: {
       if (nextProvider === 'openai_compatible' && (!nextBaseUrl || !nextTextModel)) {
         return json({ error: 'Vui lòng nhập đủ Base URL và Tên Model trước khi chạy thử API AI riêng' }, 400);
       }
+      let tuning;
+      try { tuning = validateAiTuning({ ...draft }); if (draft.ai_model !== undefined) validateWorkersModel(draft.ai_model); } catch (err) { return json({ error: err instanceof Error ? err.message : 'Invalid AI configuration' }, 400); }
       effectiveSettings = {
         ...settings,
+        ...tuning,
         ai_provider: nextProvider,
         ai_model: typeof draft.ai_model === 'string' && draft.ai_model.trim() ? draft.ai_model.trim() : settings.ai_model,
         ai_custom_base_url: nextBaseUrl,

@@ -1,3 +1,4 @@
+import { resolveAiTuning } from '../../shared/ai-config';
 import { NamedStaffPanel } from '../components/NamedStaffPanel';
 import { PreferencesContext, PreferencesPanel } from '../components/PreferencesPanel';
 import { enabled, pageIds } from '../../shared/preferences';
@@ -374,6 +375,7 @@ export function SettingsView({
   const [teleChatId, setTeleChatId] = useState('');
   const [aiFallbackEnabled, setAiFallbackEnabled] = useState(true);
   const [aiModel, setAiModel] = useState<string>(DEFAULT_AI_MODEL);
+  const [aiTuning, setAiTuning] = useState(() => resolveAiTuning());
   const [aiProvider, setAiProvider] = useState<AiProviderMode>('workers_ai');
   const [aiCustomBaseUrl, setAiCustomBaseUrl] = useState('');
   const [aiCustomApiKey, setAiCustomApiKey] = useState('');
@@ -489,6 +491,7 @@ export function SettingsView({
     setTeleChatId(s.telegram_chat_id);
     setAiFallbackEnabled(s.ai_fallback_enabled);
     setAiModel(s.ai_model || DEFAULT_AI_MODEL);
+    setAiTuning(resolveAiTuning(s));
     setAiProvider(s.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'workers_ai');
     setAiCustomBaseUrl(s.ai_custom_base_url || '');
     setAiCustomApiKey(s.ai_custom_api_key || '');
@@ -617,6 +620,7 @@ export function SettingsView({
       teleChatId.trim() !== settings.telegram_chat_id ||
       aiFallbackEnabled !== settings.ai_fallback_enabled ||
       aiModel.trim() !== settings.ai_model ||
+      JSON.stringify(aiTuning) !== JSON.stringify(resolveAiTuning(settings)) ||
       aiProvider !== (settings.ai_provider || 'workers_ai') ||
       aiCustomBaseUrl.trim() !== (settings.ai_custom_base_url || '') ||
       aiCustomApiKey.trim() !== (settings.ai_custom_api_key || '') ||
@@ -939,6 +943,7 @@ export function SettingsView({
         telegram_chat_id: teleChatId.trim(),
         ai_fallback_enabled: aiFallbackEnabled,
         ai_model: aiModel.trim(),
+        ...aiTuning,
         ai_provider: aiProvider,
         ai_custom_base_url: aiCustomBaseUrl.trim(),
         ai_custom_api_key: aiCustomApiKey.trim(),
@@ -1160,6 +1165,7 @@ export function SettingsView({
       const res = await api.updateSettings({
         ai_fallback_enabled: aiFallbackEnabled,
         ai_model: aiModel.trim(),
+        ...aiTuning,
         ai_provider: aiProvider,
         ai_custom_base_url: aiCustomBaseUrl.trim(),
         ai_custom_api_key: aiCustomApiKey.trim(),
@@ -1192,6 +1198,7 @@ export function SettingsView({
         draft_ai: {
           ai_provider: aiProvider,
           ai_model: aiModel.trim(),
+        ...aiTuning,
           ai_custom_base_url: aiCustomBaseUrl.trim(),
           ai_custom_api_key: aiCustomApiKey.trim(),
           ai_custom_text_model: aiCustomTextModel.trim(),
@@ -3436,11 +3443,8 @@ export function SettingsView({
                   <div className="form-grid">
                     <label className="field">
                       <span className="field-label">Model Cloudflare Workers AI</span>
-                      <select
-                        className="select"
-                        value={aiModel}
-                        onChange={(e) => setAiModel(e.target.value)}
-                      >
+                      <input className="input" list="workers-ai-models" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
+                      <datalist id="workers-ai-models">
                         {AI_MODEL_OPTIONS.map((m) => (
                           <option key={m.value} value={m.value}>
                             {m.label}
@@ -3449,8 +3453,12 @@ export function SettingsView({
                         {!AI_MODEL_OPTIONS.some((m) => m.value === aiModel) && (
                           <option value={aiModel}>{aiModel}</option>
                         )}
-                      </select>
+                      </datalist>
                     </label>
+                    <label className="field"><span className="field-label">AI timeout (ms)</span><input className="input" type="number" min={1000} max={60000} value={aiTuning.ai_timeout_ms} onChange={e => setAiTuning(v => ({ ...v, ai_timeout_ms: Number(e.target.value) }))} /></label>
+                    <label className="field"><span className="field-label">Max output tokens</span><input className="input" type="number" min={128} max={4096} value={aiTuning.ai_max_tokens} onChange={e => setAiTuning(v => ({ ...v, ai_max_tokens: Number(e.target.value) }))} /></label>
+                    <label className="field"><span className="field-label">Regex AI timeout (ms)</span><input className="input" type="number" min={1000} max={60000} value={aiTuning.ai_regex_timeout_ms} onChange={e => setAiTuning(v => ({ ...v, ai_regex_timeout_ms: Number(e.target.value) }))} /></label>
+                    <label className="field"><span className="field-label">JSON mode</span><input type="checkbox" checked={aiTuning.ai_json_mode} onChange={e => setAiTuning(v => ({ ...v, ai_json_mode: e.target.checked }))} /></label>
 
                     <div className="field">
                       <span className="field-label">Trạng thái binding trên Worker</span>

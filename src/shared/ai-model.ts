@@ -1,1 +1,1 @@
-export const DEFAULT_AI_MODEL = '@cf/meta/llama-3.2-3b-instruct';
+export const DEFAULT_AI_MODEL = '@cf/qwen/qwen2.5-coder-32b-instruct';
