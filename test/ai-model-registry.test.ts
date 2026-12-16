@@ -36,3 +36,52 @@ describe('AI model adapters', () => {
     expect(result).toMatchObject({ usedAi: true, modelUsed: '@cf/test/a', result: { is_transaction: false } });
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+describe('Cloudflare catalog discovery diagnostics', () => {
+  const env = { CF_ACCOUNT_ID: 'a'.repeat(32), CF_AI_CATALOG_TOKEN: 'fixture-token' };
+  const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  it('trims credentials, preserves query parameters and stops on a short filtered page', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ success: true, result: [{ name: '@cf/test/model' }], result_info: { total_count: 348, per_page: 100 } }));
+    const result = await discoverWorkersModels({ CF_ACCOUNT_ID: ' ' + env.CF_ACCOUNT_ID + '\n', CF_AI_CATALOG_TOKEN: ' fixture-token\n' }, { fetcher });
+    expect(result).toMatchObject({ source: 'cloudflare', models: [{ id: '@cf/test/model' }], diagnostic: { code: 'ok', page: 1 } });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0];
+    expect(new URL(String(url)).searchParams.get('task')).toBe('Text Generation');
+    expect(init?.headers).toMatchObject({ Authorization: 'Bearer fixture-token', Accept: 'application/json' });
+    expect(init?.redirect).toBe('manual');
+  });
+  it('returns sanitized HTTP error codes without exposing upstream messages', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ success: false, errors: [{ code: 10000, message: 'fixture-token' }] }, 403));
+    const result = await discoverWorkersModels(env, { fetcher });
+    expect(result).toMatchObject({ source: 'local', diagnostic: { code: 'http_error', http_status: 403, api_error_codes: [10000] } });
+    expect(JSON.stringify(result)).not.toContain('fixture-token');
+  });
+  it('distinguishes network errors and never leaks the exception', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('fixture-token'));
+    const result = await discoverWorkersModels(env, { fetcher });
+    expect(result.diagnostic.code).toBe('network_error');
+    expect(JSON.stringify(result)).not.toContain('fixture-token');
+  });
+  it('distinguishes timeout', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }));
+    expect((await discoverWorkersModels(env, { fetcher, timeoutMs: 5 })).diagnostic.code).toBe('timeout');
+  });
+  it('distinguishes invalid JSON, redirect and empty catalogs', async () => {
+    const bad = vi.fn<typeof fetch>().mockResolvedValue(new Response('not json'));
+    expect((await discoverWorkersModels(env, { fetcher: bad })).diagnostic.code).toBe('invalid_json');
+    const redirect = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 302 }));
+    expect((await discoverWorkersModels(env, { fetcher: redirect })).diagnostic.code).toBe('redirect');
+    const empty = vi.fn<typeof fetch>().mockResolvedValue(response({ success: true, result: [null, { name: 'invalid' }] }));
+    expect((await discoverWorkersModels(env, { fetcher: empty })).diagnostic.code).toBe('empty_catalog');
+  });
+  it('paginates full pages and deduplicates model IDs', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ name: '@cf/test/model-' + i }));
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response({ success: true, result: rows })).mockResolvedValueOnce(response({ success: true, result: [rows[0], { name: '@cf/test/last' }] }));
+    const result = await discoverWorkersModels(env, { fetcher });
+    expect(result.source).toBe('cloudflare');
+    expect(result.models).toHaveLength(101);
+    expect(result.diagnostic.page).toBe(2);
+  });
+});
