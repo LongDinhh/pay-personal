@@ -1,4 +1,5 @@
-import { buildWorkersChatInput } from './ai-model-registry';
+import { buildExtractionInput, normalizeExtraction } from './ai-extraction';
+import { buildWorkersChatInput, modelProfile } from './ai-model-registry';
 import { resolveAiTuning } from '../shared/ai-config';
 import { DEFAULT_AI_MODEL } from '../shared/ai-model';
 import { escapeHtml, sendTelegramMessage } from './dispatcher';
@@ -441,16 +442,17 @@ export async function classifyWithWorkersAi(params: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const runner = params.ai as unknown as { run(model: string, input: Record<string, unknown>): Promise<unknown> };
-      const request = buildWorkersChatInput(model, [
+      const extraction = modelProfile(model).adapter === 'extraction';
+      const request = extraction ? buildExtractionInput(model, params) : buildWorkersChatInput(model, [
         { role: 'system', content: promptUsed.system },
         { role: 'user', content: promptUsed.user },
       ], { maxTokens: tuning.ai_max_tokens, temperature: 0, jsonMode: tuning.ai_json_mode });
       const raw = await Promise.race([runner.run(model, request), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Workers AI timeout')), attemptMs);
       })]);
-      const extracted = extractOpenAiTextAndJson(raw);
-      lastRaw = formatRawAiOutput(extracted.json || extracted.text || raw);
-      const data = extracted.json as AiClassifierPayload | null;
+      const extracted = extraction ? null : extractOpenAiTextAndJson(raw);
+      lastRaw = formatRawAiOutput(extraction ? raw : extracted?.json || extracted?.text || raw);
+      const data = (extraction ? normalizeExtraction(raw, params.text) : extracted?.json) as AiClassifierPayload | null;
       if (!data || typeof data.is_transaction !== 'boolean') throw new Error('Workers AI trả về JSON không đúng cấu trúc phân loại');
       // Invalid positive classifications may fall back, but explicit non-transactions must not.
       const applied = applyClassifiedPayload({ data, sender: params.sender, text: params.text, customPrefixes: params.customPrefixes, fallback: params.fallback });
@@ -580,7 +582,9 @@ export async function generateRegexRuleWithWorkersAi(params: {
       const aiRunner = params.ai as unknown as {
         run(model: string, input: Record<string, unknown>): Promise<unknown>;
       };
-      const aiPromise = aiRunner.run(selectedModel, buildWorkersChatInput(selectedModel, [
+      // Extraction models cannot generate arbitrary regex rules. Use the default chat model.
+      const regexModel = modelProfile(selectedModel).adapter === 'extraction' ? DEFAULT_AI_MODEL : selectedModel;
+      const aiPromise = aiRunner.run(regexModel, buildWorkersChatInput(regexModel, [
         { role: 'system', content: ruleGenSystem },
         { role: 'user', content: promptUsed },
       ], { temperature: 0.1, maxTokens: 900, jsonMode: false }));
@@ -591,7 +595,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
       const extracted = extractOpenAiTextAndJson(rawOut);
       rawReply = extracted.text || (extracted.json ? JSON.stringify(extracted.json, null, 2) : formatRawAiOutput(rawOut));
       providerUsed = customErrorMsg ? 'workers_ai_fallback' : 'workers_ai';
-      modelUsed = selectedModel;
+      modelUsed = regexModel;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {

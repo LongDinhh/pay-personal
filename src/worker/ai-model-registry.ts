@@ -1,6 +1,8 @@
 import { validateWorkersModel } from '../shared/ai-config';
-export type ModelProfile = { id: string; adapter: 'legacy-chat' | 'modern-chat'; reasoning: 'none' | 'gemma' | 'qwen'; verified: boolean };
+export type ModelProfile = { id: string; adapter: 'legacy-chat' | 'modern-chat' | 'extraction'; reasoning: 'none' | 'gemma' | 'qwen'; verified: boolean };
 const profiles: ModelProfile[] = [
+  { id: '@cf/cloudflare/clairic', adapter: 'extraction', reasoning: 'none', verified: false },
+  { id: '@cf/cloudflare/clairic-flash', adapter: 'extraction', reasoning: 'none', verified: false },
   { id: '@cf/qwen/qwen2.5-coder-32b-instruct', adapter: 'legacy-chat', reasoning: 'none', verified: true },
   { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', adapter: 'legacy-chat', reasoning: 'none', verified: true },
   { id: '@cf/meta/llama-3.1-8b-instruct-fast', adapter: 'legacy-chat', reasoning: 'none', verified: false },
@@ -12,6 +14,7 @@ export function modelProfile(id: string): ModelProfile {
 }
 export function buildWorkersChatInput(id: string, messages: Array<{ role: string; content: string }>, options: { maxTokens: number; temperature: number; jsonMode: boolean }): Record<string, unknown> {
   const profile = modelProfile(id);
+  if (profile.adapter === 'extraction') throw new Error('Extraction models do not support chat requests');
   return {
     messages, temperature: options.temperature,
     ...(profile.adapter === 'modern-chat' ? { max_completion_tokens: options.maxTokens, store: false } : { max_tokens: options.maxTokens }),
