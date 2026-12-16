@@ -21,9 +21,9 @@ export { DEFAULT_AI_MODEL };
 
 export const RECOMMENDED_WORKERS_AI_MODELS = [
   DEFAULT_AI_MODEL,
-  '@cf/meta/llama-3.1-8b-instruct-fp8',
+  '@cf/qwen/qwen3.8-27b',
+  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-  '@cf/qwen/qwen2.5-coder-32b-instruct',
   '@cf/google/gemma-3-12b-it',
 ] as const;
 
