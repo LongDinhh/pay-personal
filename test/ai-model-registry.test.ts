@@ -14,6 +14,10 @@ describe('AI model adapters', () => {
   it('has a local catalog without secrets', async () => {
     expect((await discoverWorkersModels({})).source).toBe('local');
   });
+  it('does not enable storage for modern chat models', () => {
+    expect(buildWorkersChatInput('@cf/google/gemma-4-26b-a4b-it', [], options)).toMatchObject({ store: false });
+    expect(buildWorkersChatInput('@cf/qwen/qwen3.8-27b', [], options)).toMatchObject({ store: false });
+  });
   it('bounds fallback chain', () => {
     expect(validateAiFallbackModels(['@cf/test/a', '@cf/test/a'])).toEqual(['@cf/test/a']);
     expect(() => validateAiFallbackModels(['invalid'])).toThrow();
@@ -25,3 +29,10 @@ describe('AI model adapters', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
+
+ it('does not fall back for a valid negative classification', async () => {
+    const run = vi.fn().mockResolvedValue({ response: '{"is_transaction":false}' });
+    const result = await classifyWithWorkersAi({ ai: { run } as unknown as Ai, model: '@cf/test/a', settings: { ai_fallback_models: ['@cf/test/b'] } as AppSettings, sender: 'Fixture', subject: '', text: 'Test notification', fallback: parseBankNotification({ sender: 'Fixture', text: 'Unknown' }) });
+    expect(result).toMatchObject({ usedAi: true, modelUsed: '@cf/test/a', result: { is_transaction: false } });
+    expect(run).toHaveBeenCalledTimes(1);
+  });

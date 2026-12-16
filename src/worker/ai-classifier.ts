@@ -364,7 +364,9 @@ export async function classifyWithWorkersAi(params: {
         maxTokens: tuning.ai_max_tokens,
         temperature: 0,
         jsonMode: tuning.ai_json_mode,
-        timeoutMs: tuning.ai_timeout_ms,
+        // Reserve part of the shared deadline for the Workers AI failover.
+        timeoutMs: customSettings.ai_workers_fallback !== false && params.ai
+          ? Math.floor(tuning.ai_timeout_ms / 2) : tuning.ai_timeout_ms,
         allowLocal: params.allowLocal,
       });
 
@@ -378,6 +380,9 @@ export async function classifyWithWorkersAi(params: {
           customPrefixes: params.customPrefixes,
           fallback: params.fallback,
         });
+        if (!applied.usedAi || (data.is_transaction && !applied.result.is_transaction)) {
+          throw new Error(applied.aiReason || 'Invalid AI transaction classification');
+        }
         return {
           ...applied,
           providerUsed: 'openai_compatible',
@@ -431,6 +436,7 @@ export async function classifyWithWorkersAi(params: {
     const remaining = tuning.ai_timeout_ms - (Date.now() - t0);
     if (remaining <= 0) break;
     lastModel = model;
+    lastRaw = undefined;
     const attemptMs = Math.max(1, Math.floor(remaining / (models.length - i)));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

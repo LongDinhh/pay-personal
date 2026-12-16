@@ -5,3 +5,5 @@ Existing settings remain compatible. Configure `ai_fallback_models` via MCP mana
 For live model discovery, set CF_ACCOUNT_ID and CF_AI_CATALOG_TOKEN via environment/secrets. Use an account-scoped token with minimum AI read permissions. Without credentials or on API failure, the MCP list_models action reports a local catalog and warning. Discovery does not prove inference access or model compatibility. Unknown models use the legacy chat adapter until tested. No secrets in source.
 
 Gemma 4 disables thinking; Qwen 3.8 requests low reasoning effort. Both use modern completion token parameters. Live inference compatibility must be verified after deployment. System One classification/extraction APIs and durable inbound retry are not implemented in this phase.
+
+When OpenAI-compatible failover is enabled and a Workers binding exists, reserve half the timeout for the Workers route. Modern chat requests explicitly disable output storage.

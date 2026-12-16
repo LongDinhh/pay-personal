@@ -14,7 +14,7 @@ export function buildWorkersChatInput(id: string, messages: Array<{ role: string
   const profile = modelProfile(id);
   return {
     messages, temperature: options.temperature,
-    ...(profile.adapter === 'modern-chat' ? { max_completion_tokens: options.maxTokens } : { max_tokens: options.maxTokens }),
+    ...(profile.adapter === 'modern-chat' ? { max_completion_tokens: options.maxTokens, store: false } : { max_tokens: options.maxTokens }),
     ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {}),
     ...(profile.reasoning === 'gemma' ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     ...(profile.reasoning === 'qwen' ? { reasoning_effort: 'low' } : {}),
