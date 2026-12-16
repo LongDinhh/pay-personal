@@ -1,3 +1,4 @@
+import { internalAccountIdentity } from '../shared/internal-transfers';
 import {
   MAX_BACKUP_BYTES,
   order,
@@ -79,9 +80,9 @@ export async function validateBackup(file: FullBackupPayload): Promise<Snapshot>
     'Bản sao quá lớn hoặc sai mã kiểm tra.',
   );
   // Verify the original checksum first. Old v1 exports contain totals, not a transfer ledger.
-  const data = Object.hasOwn(file.tables, 'payment_allocations')
-    ? file.tables
-    : { ...file.tables, payment_allocations: [] };
+  const extra = ['payment_allocations','internal_transfer_groups','internal_transfer_members','internal_transfer_pairs'] as const;
+  const data = {...file.tables};
+  for (const table of extra) if (!Object.hasOwn(data,table)) data[table]=[];
   valid(Object.keys(data).length === order.length && Object.keys(file.tables).every((t) => Object.hasOwn(tables, t)), 'Thiếu hoặc thừa nhóm dữ liệu.');
   for (const table of order) {
     const rows = data[table],
@@ -102,7 +103,7 @@ export async function validateBackup(file: FullBackupPayload): Promise<Snapshot>
           ),
         `Dòng không hợp lệ trong ${table}.`,
       );
-      if ('id' in row) valid(Number.isSafeInteger(row.id) && Number(row.id) > 0, 'ID không hợp lệ.');
+      if ('id' in row && table!=='internal_transfer_groups') valid(Number.isSafeInteger(row.id) && Number(row.id) > 0, 'ID không hợp lệ.');
       const key = JSON.stringify(
         'id' in row ? row.id : table === 'settings' ? row.key : [row[columns[0]], row[columns[1]]],
       );
@@ -134,6 +135,38 @@ export async function validateBackup(file: FullBackupPayload): Promise<Snapshot>
       data.payment_links.every((l) => l.matched_tx_id === null || txs.has(l.matched_tx_id)),
     'Liên kết không tồn tại.',
   );
+  const groupIds=new Set(data.internal_transfer_groups.map(g=>g.id));
+  valid(data.internal_transfer_groups.every(g=>typeof g.id==='string' && /^[a-f0-9-]{36}$/.test(g.id)
+    && typeof g.name==='string' && g.name.length>0 && g.name.length<=80
+    && Number.isInteger(g.window_minutes) && Number(g.window_minutes)>=1 && Number(g.window_minutes)<=60
+    && (g.auto_match===0||g.auto_match===1)
+    && (g.auto_since===null || Number.isFinite(Date.parse(String(g.auto_since))))),'Nhóm chuyển nội bộ không hợp lệ.');
+  const memberIds=new Set<Row['id']>(), identities=new Set<Row['identity']>();
+  for(const m of data.internal_transfer_members) {
+    valid(accounts.has(m.account_id) && groupIds.has(m.group_id) && !memberIds.has(m.account_id)
+      && typeof m.identity==='string' && /^[A-Z0-9_-]+:[0-9]{7,30}$/.test(m.identity) && !identities.has(m.identity),
+      'Tài khoản trong nhóm không hợp lệ.');
+    memberIds.add(m.account_id); identities.add(m.identity);
+  }
+  const pairKeys=new Set<string>(), activeIds=new Set<Row['id']>();
+  for(const p of data.internal_transfer_pairs) {
+    const d=txs.get(p.debit_id), c=txs.get(p.credit_id), key=`${p.debit_id}:${p.credit_id}`;
+    valid(d && c && d.id!==c.id && groupIds.has(p.group_id) && !pairKeys.has(key)
+      && ['pending','matched','rejected'].includes(String(p.status))
+      && ['counterparty_account','shared_reference','insufficient'].includes(String(p.evidence)),
+      'Cặp chuyển nội bộ không hợp lệ.');
+    pairKeys.add(key);
+    if(p.status==='matched') {
+      const dIdentity=internalAccountIdentity(String(d.bank_code),String(d.account_number));
+      const cIdentity=internalAccountIdentity(String(c.bank_code),String(c.account_number));
+      valid(!activeIds.has(d.id) && !activeIds.has(c.id)
+        && d.transaction_type==='debit' && c.transaction_type==='credit' && d.amount===c.amount && Number(d.amount)>0
+        && !!dIdentity && !!cIdentity && dIdentity!==cIdentity && d.exclude_from_report===1 && c.exclude_from_report===1
+        && [0,1].includes(Number(p.prior_debit)) && p.prior_debit!==null
+        && [0,1].includes(Number(p.prior_credit)) && p.prior_credit!==null,'Cặp đã ghép không hợp lệ.');
+      activeIds.add(d.id);activeIds.add(c.id);
+    }
+  }
   for (const tx of data.transactions) {
     valid(
       Number.isSafeInteger(tx.amount) &&
@@ -239,6 +272,8 @@ export async function applySnapshot(db: D1Database, before: Snapshot, next: Snap
     changed.add('payment_links');
     changed.add('payment_allocations');
   }
+  if (changed.has('bank_accounts') || changed.has('internal_transfer_groups')) changed.add('internal_transfer_members');
+  if (changed.has('internal_transfer_groups') || changed.has('transactions')) changed.add('internal_transfer_pairs');
   if (changed.has('bank_accounts')) {
     batch.push(await guardStaffAccounts(db));
     changed.add('bank_account_aliases');
@@ -283,6 +318,7 @@ export async function applySnapshot(db: D1Database, before: Snapshot, next: Snap
     // Trigger debt_paid reconstructs the balance. Link existing transactions
     // without auto-generating them a second time.
     const values = columns.map((c) => {
+      if (table === 'internal_transfer_pairs' && c === 'status') return "CASE WHEN value->>'status'='matched' THEN 'pending' ELSE value->>'status' END";
       if (c === 'auto_transaction' || (table === 'debts' && c === 'paid_amount')) return '0';
       if (table === 'debts' && c === 'status') return "'open'";
       if (table === 'debts' && c === 'settled_at') return 'NULL';
@@ -302,6 +338,14 @@ export async function applySnapshot(db: D1Database, before: Snapshot, next: Snap
         .prepare(`INSERT INTO ${table} (${tables[table]}) SELECT ${values.join(',')} FROM json_each(?)`)
         .bind(JSON.stringify(rows)),
     );
+  }
+  if (changed.has('internal_transfer_pairs')) {
+    const matched=next.internal_transfer_pairs.filter(p=>p.status==='matched').map(p=>p.id);
+    if(matched.length) batch.push(db.prepare(`UPDATE internal_transfer_pairs SET status='matched'
+      WHERE id IN(SELECT value FROM json_each(?))`).bind(JSON.stringify(matched)));
+    const visibility=next.transactions.map(t=>[t.id,t.exclude_from_report]);
+    batch.push(db.prepare(`UPDATE transactions SET exclude_from_report=target.value->>1 FROM json_each(?) target
+      WHERE transactions.id=target.value->>0 AND exclude_from_report IS NOT (target.value->>1)`).bind(JSON.stringify(visibility)));
   }
   if (changed.has('transactions')) {
     // Restored transfers may pre-date the allocation ledger. Unknown historic
@@ -362,6 +406,9 @@ export async function planChange(db: D1Database, action: 'reset' | 'restore', bo
       Object.hasOwn(file.tables, 'payment_allocations') || !current.tables.payment_allocations.length,
       'Bản sao cũ thiếu phân bổ thanh toán. Hãy khôi phục sang D1 trống để giữ nguyên các khoản đã đối soát.',
     );
+    valid(Object.hasOwn(file.tables,'internal_transfer_pairs') ||
+      (!current.tables.internal_transfer_pairs.length && !current.tables.internal_transfer_groups.length),
+      'Bản sao cũ thiếu nhóm và cặp chuyển nội bộ. Hãy khôi phục sang D1 trống.');
     if (JSON.stringify(next.bank_accounts) !== JSON.stringify(current.tables.bank_accounts)) await guardStaffAccounts(db);
     // Retain newer preferences when restoring an older file.
     const keys = new Set(next.settings.map((row) => row.key));

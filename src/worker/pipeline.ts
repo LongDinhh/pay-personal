@@ -1,3 +1,4 @@
+import { internalAccountIdentity } from '../shared/internal-transfers';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import PostalMime from 'postal-mime';
 import { buildStoredMailPayload, parseStoredMail } from '../shared/mail';
@@ -488,12 +489,18 @@ async function commitParsedTransaction(params: {
         AND NOT EXISTS (SELECT 1 FROM bank_accounts other WHERE other.bank_code=b.bank_code
           AND other.account_number=b.account_number AND other.id<>b.id)`).bind(txId, eventRowId)]
     : [];
+  const transferIdentity = (channel === 'email' || channel === 'webhook')
+    ? internalAccountIdentity(params.parsed.bank_code, params.parsed.account_number) : null;
+  const transferProof = transferIdentity && transferIdentity === internalAccountIdentity(parsed.bank_code, parsed.account_number)
+    ? [db.prepare('INSERT OR IGNORE INTO internal_transfer_attested(transaction_id,identity) VALUES(?,?)')
+      .bind(txId, transferIdentity)] : [];
   const [, createdTxRes] = await db.batch([
     db
       .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, processed_at = ? WHERE id = ?")
       .bind(txId, nowIso, eventRowId),
     db.prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`).bind(txId),
     ...proof,
+    ...transferProof,
   ]);
 
   const createdRow = createdTxRes.results[0] as Record<string, unknown> | undefined;
