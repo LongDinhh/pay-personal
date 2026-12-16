@@ -161,6 +161,7 @@ export function extractOpenAiTextAndJson(raw: unknown): {
       choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
     };
     const msgContent = obj.choices?.[0]?.message?.content;
+    // Only parse final answer content; never interpret reasoning tokens as transactions.
     if (typeof msgContent === 'string') {
       rawText = msgContent;
     } else if (Array.isArray(msgContent)) {
@@ -187,6 +188,7 @@ export function extractOpenAiTextAndJson(raw: unknown): {
 
   const trimmed = rawText
     .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/<think>[\s\S]*$/i, '')
     .trim();
   if (!trimmed) {
     return { text: '', json: null };

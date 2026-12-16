@@ -31,3 +31,12 @@ export function validateWorkersModel(value: unknown): string {
   if (typeof value !== 'string' || value.trim().length > 120 || !/^@(?:cf|hf)\/[a-zA-Z0-9._/-]+$/.test(value.trim())) throw new Error('Invalid Workers AI model ID');
   return value.trim();
 }
+
+/** Explicit opt-in fallback chain; never used by isolated model tests. */
+export function validateAiFallbackModels(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 3) throw new Error('Expected up to 3 Workers AI fallback model IDs');
+  return [...new Set(value.map(validateWorkersModel))];
+}
+export function readAiFallbackModels(raw: string | undefined): string[] {
+  try { return validateAiFallbackModels(JSON.parse(raw || '[]')); } catch { return []; }
+}

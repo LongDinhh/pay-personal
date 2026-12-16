@@ -405,6 +405,7 @@ export interface AppSettings {
   ai_max_tokens?: number;
   ai_json_mode?: boolean;
   ai_regex_timeout_ms?: number;
+  ai_fallback_models?: string[];
   ai_provider: AiProviderMode;
   ai_custom_base_url: string;
   ai_custom_api_key: string;
@@ -758,6 +759,7 @@ export interface ParserAiStatus {
   ai_max_tokens?: number;
   ai_json_mode?: boolean;
   ai_regex_timeout_ms?: number;
+  ai_fallback_models?: string[];
   ai_custom_text_model: string;
   ai_workers_fallback: boolean;
 }
