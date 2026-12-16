@@ -1,3 +1,4 @@
+import { resolveAiTuning } from '../shared/ai-config';
 import { DEFAULT_AI_MODEL } from '../shared/ai-model';
 import { escapeHtml, sendTelegramMessage } from './dispatcher';
 import { findBank } from '../shared/banks';
@@ -20,9 +21,9 @@ export { DEFAULT_AI_MODEL };
 
 export const RECOMMENDED_WORKERS_AI_MODELS = [
   DEFAULT_AI_MODEL,
-  '@cf/meta/llama-3.1-8b-instruct-fp8',
+  '@cf/qwen/qwen3.8-27b',
+  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-  '@cf/qwen/qwen2.5-coder-32b-instruct',
   '@cf/google/gemma-3-12b-it',
 ] as const;
 
@@ -33,12 +34,12 @@ export function buildParserAiStatus(env: { AI?: unknown }, settings: AppSettings
     ai_fallback_enabled: settings.ai_fallback_enabled,
     ai_provider: settings.ai_provider,
     ai_model: settings.ai_model,
+    ...resolveAiTuning(settings),
     ai_custom_text_model: settings.ai_custom_text_model,
     ai_workers_fallback: settings.ai_workers_fallback,
   };
 }
 
-const AI_TIMEOUT_MS = 4500;
 let lastAiFallbackAlertAt: number | undefined;
 
 async function notifyAiFallbackTelegram(
@@ -85,6 +86,7 @@ interface AiClassifierPayload {
   account_number?: unknown;
   order_id?: unknown;
   reference_code?: unknown;
+  balance_after?: unknown;
   sender_name?: unknown;
   description?: unknown;
   reason?: unknown;
@@ -200,7 +202,8 @@ function applyClassifiedPayload(params: {
   if (data.transaction_type !== 'debit' && data.transaction_type !== 'credit') {
     return { usedAi: false, aiReason: 'AI chưa xác định được chiều giao dịch.', result: params.fallback };
   }
-  const direction = data.transaction_type;
+  const signedAmount = params.text.match(/^[ \t]*(?:PS:[ \t]*)?([+-])[ \t]*(?:VND[ \t]*)?[0-9]/im);
+  const direction = signedAmount ? (signedAmount[1] === '-' ? 'debit' : 'credit') : data.transaction_type;
   const bankHint =
     (typeof data.bank_code === 'string' && data.bank_code.trim()) ||
     (typeof data.bank_name === 'string' && data.bank_name.trim()) ||
@@ -236,8 +239,9 @@ function applyClassifiedPayload(params: {
       sender_name:
         (typeof data.sender_name === 'string' && data.sender_name.trim()) || params.fallback.sender_name,
       reference_code:
-        (typeof data.reference_code === 'string' && data.reference_code.trim()) ||
+        (typeof data.reference_code === 'string' && data.reference_code.trim().replace(/^(?:m[aã] tham chi[eế]u|s[oố] gd|ref(?:erence)?)[ :]+/i, '')) ||
         params.fallback.reference_code,
+      balance_after: params.fallback.balance_after ?? (typeof data.balance_after === 'number' && Number.isSafeInteger(data.balance_after) ? data.balance_after : null),
       order_id: resolvedOrderId,
       description: desc,
     },
@@ -253,12 +257,14 @@ export function buildAiClassifierPrompts(params: {
     'You are a strict Vietnamese banking & e-wallet notification classifier (including iOS/iPhone Lock Screen & Shortcuts push notifications, SMS, and Email).',
     'Decide whether a notification represents an ACTUAL COMPLETED balance change (money received or money spent/transferred).',
     'Return ONLY a JSON object with keys:',
-    '{"is_transaction":boolean,"transaction_type":"credit"|"debit","amount":number,"bank_code":string|null,"bank_name":string|null,"account_number":string|null,"order_id":string|null,"reference_code":string|null,"sender_name":string|null,"description":string|null,"reason":string}',
+    '{"is_transaction":boolean,"transaction_type":"credit"|"debit","amount":number,"bank_code":string|null,"bank_name":string|null,"account_number":string|null,"order_id":string|null,"reference_code":string|null,"balance_after":number|null,"sender_name":string|null,"description":string|null,"reason":string}',
     'Rules:',
     '- Mark is_transaction=false for bill-due reminders (hóa đơn đến kỳ, chưa thanh toán, chạm để thanh toán), payment requests (yêu cầu chuyển tiền), promos/cashback/card ads (tặng quà, hoàn X% tối đa ...đ/tháng, hoàn tiền lên đến, ưu đãi, xài/mở thẻ Visa Debit nhận ưu đãi, khám phá ngay), OTP, or failed/cancelled transactions.',
     '- Only mark is_transaction=true when money actually entered ("credit") or left ("debit") an account/wallet.',
     '- Extract VietQR/Napas reference codes (e.g. FT..., SO GD, Ma tham chieu, Ref) into "reference_code" and merchant order codes (e.g. DH1024, ORD..., PAY...) into "order_id".',
     '- "amount" must be a positive integer in VND (no dots/commas).',
+    '- A leading minus sign on the transaction amount means debit, plus means credit. Never confuse the balance with the amount.',
+    '- balance_after is the explicit account balance as a signed integer (zero and negative allowed), or null if absent. reference_code must contain the code only, without its label.',
   ].join('\n');
 
   const user = [
@@ -315,6 +321,7 @@ export async function classifyWithWorkersAi(params: {
 }> {
   const t0 = Date.now();
   const selectedModel = params.model?.trim() || DEFAULT_AI_MODEL;
+  const tuning = resolveAiTuning(params.settings);
   const promptUsed = buildAiClassifierPrompts({
     sender: params.sender,
     subject: params.subject,
@@ -352,10 +359,10 @@ export async function classifyWithWorkersAi(params: {
           { role: 'system', content: promptUsed.system },
           { role: 'user', content: promptUsed.user },
         ],
-        maxTokens: 300,
+        maxTokens: tuning.ai_max_tokens,
         temperature: 0,
-        jsonMode: true,
-        timeoutMs: 6500,
+        jsonMode: tuning.ai_json_mode,
+        timeoutMs: tuning.ai_timeout_ms,
         allowLocal: params.allowLocal,
       });
 
@@ -423,11 +430,11 @@ export async function classifyWithWorkersAi(params: {
         { role: 'user', content: promptUsed.user },
       ],
       temperature: 0,
-      max_tokens: 256,
-      response_format: { type: 'json_object' },
+      max_tokens: tuning.ai_max_tokens,
+      ...(tuning.ai_json_mode ? { response_format: { type: 'json_object' } } : {}),
     });
     const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Workers AI timeout')), AI_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error('Workers AI timeout')), tuning.ai_timeout_ms);
     });
 
     const rawOutputObj = await Promise.race([aiPromise, timeoutPromise]);
@@ -498,6 +505,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
     sender: params.sender,
   });
   const selectedModel = params.settings.ai_model?.trim() || DEFAULT_AI_MODEL;
+  const tuning = resolveAiTuning(params.settings);
   const ownerId = params.ownerId || 'default';
 
   if (!sampleText) {
@@ -542,7 +550,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
         maxTokens: 900,
         temperature: 0.1,
         jsonMode: false,
-        timeoutMs: 9000,
+        timeoutMs: tuning.ai_regex_timeout_ms,
         allowLocal: params.allowLocal,
       });
       rawReply = formatRawAiOutput(
@@ -601,7 +609,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
         max_tokens: 900,
       });
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Workers AI timeout')), 9000);
+        timer = setTimeout(() => reject(new Error('Workers AI timeout')), tuning.ai_regex_timeout_ms);
       });
       const rawOut = await Promise.race([aiPromise, timeoutPromise]);
       const extracted = extractOpenAiTextAndJson(rawOut);

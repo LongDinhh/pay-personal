@@ -1,3 +1,4 @@
+import { resolveAiTuning, validateAiTuning, validateWorkersModel } from '../shared/ai-config';
 import { publicEndpoint } from './direct-webhooks';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
 import {
@@ -196,6 +197,10 @@ export interface PublicMcpSettingsView {
   telegram_chat_id: string;
   ai_fallback_enabled: boolean;
   ai_model: string;
+  ai_timeout_ms?: number;
+  ai_max_tokens?: number;
+  ai_json_mode?: boolean;
+  ai_regex_timeout_ms?: number;
   ai_provider: AiProviderMode;
   ai_custom_base_url: string;
   has_ai_custom_api_key: boolean;
@@ -249,6 +254,7 @@ function toPublicMcpSettings(s: AppSettings, canWrite = s.mcp_allow_write): Publ
     telegram_chat_id: s.telegram_chat_id,
     ai_fallback_enabled: s.ai_fallback_enabled,
     ai_model: s.ai_model,
+    ...resolveAiTuning(s),
     ai_provider: s.ai_provider,
     ai_custom_base_url: s.ai_custom_base_url,
     has_ai_custom_api_key: Boolean(s.ai_custom_api_key),
@@ -640,6 +646,12 @@ export const MCP_TOOLS: McpToolDef[] = [
         },
         owner_id: { type: 'string', description: 'Owner ID bộ quy tắc (mặc định default)' },
         draft_rule: { type: 'object', description: 'Quy tắc Regex/Template/Builder nháp để thử trực tiếp (tuỳ chọn)' },
+        model_override: { type: 'string' },
+        ai_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+        ai_max_tokens: { type: 'integer', minimum: 128, maximum: 4096 },
+        ai_json_mode: { type: 'boolean' },
+        ai_regex_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+
       },
       additionalProperties: false,
     },
@@ -1188,6 +1200,12 @@ export const MCP_TOOLS: McpToolDef[] = [
         ai_fallback_enabled: { type: 'boolean' },
         ai_provider: { type: 'string', enum: ['workers_ai', 'openai_compatible'] },
         ai_model: { type: 'string', description: 'Model Cloudflare Workers AI (@cf/...)' },
+        model_override: { type: 'string' },
+        ai_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+        ai_max_tokens: { type: 'integer', minimum: 128, maximum: 4096 },
+        ai_json_mode: { type: 'boolean' },
+        ai_regex_timeout_ms: { type: 'integer', minimum: 1000, maximum: 60000 },
+
         ai_custom_base_url: { type: 'string' },
         ai_custom_api_key: { type: 'string' },
         ai_custom_text_model: { type: 'string' },
@@ -1929,6 +1947,7 @@ async function executeMcpTool(
           draftRule = dr.rule;
         }
 
+        const previewSettings = { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override) } : {}), ai_fallback_telegram_notify: false };
         const payloadVal = hasPayloadObj ? args.payload : text;
         const evalRes = await evaluateNotificationPipeline({
           waitUntil,
@@ -1941,7 +1960,7 @@ async function executeMcpTool(
           ownerId,
           draftRule,
           aiMode,
-          settings,
+          settings: previewSettings,
         });
 
         return {
@@ -3127,7 +3146,7 @@ async function executeMcpTool(
         }
 
         if (action === 'configure') {
-          const patch: Partial<AppSettings> = {};
+          const patch: Partial<AppSettings> = validateAiTuning(args);
           if (args.ai_fallback_enabled !== undefined) patch.ai_fallback_enabled = Boolean(args.ai_fallback_enabled);
           if (args.ai_provider !== undefined) {
             if (args.ai_provider !== 'workers_ai' && args.ai_provider !== 'openai_compatible') {
@@ -3188,7 +3207,7 @@ async function executeMcpTool(
             subject: typeof args.subject === 'string' ? args.subject : undefined,
             ownerId: typeof args.owner_id === 'string' ? args.owner_id : 'default',
             aiMode: 'force',
-            settings,
+            settings: { ...settings, ...validateAiTuning(args), ...(args.model_override !== undefined ? { ai_provider: 'workers_ai' as const, ai_model: validateWorkersModel(args.model_override) } : {}), ai_fallback_telegram_notify: false },
           });
           return {
             result: toolOk({

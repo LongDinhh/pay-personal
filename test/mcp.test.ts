@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/worker/index';
+import { DEFAULT_AI_MODEL } from '../src/shared/ai-model';
 import type { Env } from '../src/worker/env';
 import { createMemoryD1 } from './helpers/d1-sqlite';
 
@@ -562,7 +563,7 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
           telegram_bot_token: botToken,
           telegram_chat_id: '-100888999',
           ai_fallback_enabled: false,
-          ai_model: '@cf/meta/llama-3.1-8b-instruct-fp8',
+          ai_model: '@cf/google/gemma-4-26b-a4b-it',
           strict_email_whitelist: true,
           senders_action: 'add',
           senders: ['alerts@bank.example'],
@@ -1128,8 +1129,11 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
       result: { structuredContent: { workers_ai_models: string[]; ai_status: { ai_bound: boolean } } };
     }).result.structuredContent;
     expect(modelsData.ai_status.ai_bound).toBe(true);
-    expect(modelsData.workers_ai_models).toContain('@cf/meta/llama-3.2-3b-instruct');
-    expect(modelsData.workers_ai_models).toContain('@cf/meta/llama-3.1-8b-instruct-fp8');
+    expect(modelsData.workers_ai_models).toContain(DEFAULT_AI_MODEL);
+    expect(modelsData.workers_ai_models).toContain('@cf/google/gemma-4-26b-a4b-it');
+    expect(modelsData.workers_ai_models).not.toContain('@cf/meta/llama-3.2-3b-instruct');
+    expect(modelsData.workers_ai_models).not.toContain('@cf/meta/llama-3.1-8b-instruct-fp8');
+    expect(new Set(modelsData.workers_ai_models).size).toBe(modelsData.workers_ai_models.length);
 
     const cfgAiRes = await callMcp(env, mcpKey, {
       jsonrpc: '2.0',
@@ -1141,7 +1145,7 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
           action: 'configure',
           ai_fallback_enabled: true,
           ai_provider: 'workers_ai',
-          ai_model: '@cf/meta/llama-3.1-8b-instruct-fp8',
+          ai_model: '@cf/google/gemma-4-26b-a4b-it',
         },
       },
     });

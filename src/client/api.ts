@@ -744,6 +744,10 @@ export const api = {
     draft_ai?: {
       ai_provider?: AiProviderMode;
       ai_model?: string;
+      ai_timeout_ms?: number;
+      ai_max_tokens?: number;
+      ai_json_mode?: boolean;
+      ai_regex_timeout_ms?: number;
       ai_custom_base_url?: string;
       ai_custom_api_key?: string;
       ai_custom_text_model?: string;
