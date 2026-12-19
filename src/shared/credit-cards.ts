@@ -1,6 +1,6 @@
 // Cycle calculations adapted from trunghieuth10, Pay Personal PR #5 (961ebfa,
-// src/shared/credit-cards.ts). Only the manual snapshots below are supported:
-// card suffixes must never be used to match or mutate a bank transaction.
+// src/shared/credit-cards.ts). These are separate, manually maintained
+// snapshots. A card suffix must not identify a cash transaction.
 export interface Installment {
   title: string;
   total_amount: number;

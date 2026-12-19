@@ -1,3 +1,4 @@
+import { cardActivityRequest } from './credit-card-activity';
 import {
   decideInternalTransfer, getAccountGroups, listInternalTransfers, reconcileInternalTransfers,
   runInternalTransferMatching, saveAccountGroup, TransferInputError, updateReportVisibility,
@@ -2015,6 +2016,14 @@ async function handleVisionVerifyReceipt(params: {
     return json(data, status);
   }
 
+  if (path === '/api/credit-cards/activity') {
+    if (!isSameOriginMutation(request, url.origin)) return json({error:'Yêu cầu khác nguồn.'},403);
+    const [status, data] = await cardActivityRequest(env.DB, method,
+      method === 'POST' ? await readJsonBody(request, 4096) : {}, url.searchParams.get('month') || undefined);
+    if (method === 'POST' && status === 200) invalidateDashboardCache(env.DB);
+    return json(data,status,{'Cache-Control':'no-store'});
+  }
+
   if (path === '/api/credit-cards' || path === '/api/precious') {
     const cards = path === '/api/credit-cards';
     if (!isSameOriginMutation(request, url.origin)) {
@@ -2033,6 +2042,7 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'GET') return json(await readPreferences(env.DB));
     if (method !== 'PUT' || !isSameOriginMutation(request, url.origin)) return json({ error: 'Yêu cầu không hợp lệ.' }, 403);
     const result = await writePreferences(env.DB, await readJsonBody(request, 8192));
+    invalidateDashboardCache(env.DB);
     return result ? json(result) : json({ error: 'Cấu hình đã thay đổi. Tải lại trước khi lưu.' }, 409);
   }
 

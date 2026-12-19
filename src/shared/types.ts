@@ -1,3 +1,4 @@
+import type { CardMonth } from './credit-card-notices';
 export type TransactionDirection = 'credit' | 'debit';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom' | 'lark' | 'ladipage';
 export type WebhookAuthType = 'hmac' | 'api_key' | 'bearer' | 'none';
@@ -480,6 +481,7 @@ export interface RealtimeEventPayload {
 }
 
 export interface DashboardSummary {
+  credit_card_month?: CardMonth & { month: string };
   today_credit: number;
   today_debit: number;
   today_count: number;
