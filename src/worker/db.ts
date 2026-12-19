@@ -1,3 +1,5 @@
+import { CREDIT_CARD_DDL } from './credit-card-schema';
+import { readCardMonth } from './credit-card-activity';
 import { INTERNAL_TRANSFER_DDL, INTERNAL_TRANSFER_GUARDS } from './internal-transfer-schema';
 import { resolveAiTuning, validateAiTuning, validateAiFallbackModels, readAiFallbackModels } from '../shared/ai-config';
 import { IPHONE_SCHEMA } from './iphone-schema';
@@ -549,6 +551,7 @@ export type BootstrapStage =
   | 'staff_schema'
   | 'iphone_schema'
   | 'transactions_schema'
+  | 'credit_card_schema'
   | 'payment_links_schema'
   | 'stats_read'
   | 'stats_fts_write';
@@ -644,6 +647,8 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     }
 
     await db.batch([...INTERNAL_TRANSFER_DDL, ...INTERNAL_TRANSFER_GUARDS].map(sql => db.prepare(sql)));
+    stage = 'credit_card_schema';
+    await db.batch(CREDIT_CARD_DDL.map(sql => db.prepare(sql)));
 
     let ftsOk = false;
     try {
@@ -2472,7 +2477,9 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
   const whDenom = whOk + whFail;
   const successRate = whDenom > 0 ? Math.round((whOk / whDenom) * 100) : 100;
 
+  const cardMonth = await readCardMonth(db, todayVn.slice(0,7));
   entry.value = {
+    ...(cardMonth ? { credit_card_month: { month: todayVn.slice(0,7), ...cardMonth } } : {}),
     today_credit: todayCredit,
     today_debit: todayDebit,
     today_count: todayCount,

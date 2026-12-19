@@ -873,6 +873,12 @@ export function DashboardView({
       </header>
 
       {editing && <PreferencesPanel dashboardOnly close={() => setEditing(false)} />}
+      {data?.credit_card_month && <section className="panel panel-body">
+        <h2>Chi tiêu thẻ đã đối soát · {data.credit_card_month.month}</h2>
+        <p><strong>{formatVND(data.credit_card_month.net_spend_vnd)}</strong> chi ròng · {formatVND(data.credit_card_month.refunds_vnd)} hoàn tiền</p>
+        <p className="panel-sub">Tách khỏi thu chi tài khoản tiền. Trả dư nợ {formatVND(data.credit_card_month.repayment_vnd)} không cộng vào chi tiêu. {data.credit_card_month.pending + data.credit_card_month.unresolved} mục chờ kiểm tra.</p>
+        <button type="button" className="btn" onClick={()=>onNavigate('creditcards')}>Mở sổ thẻ</button>
+      </section>}
       {layout.order.every(id => layout.hidden.includes(id)) && <p className="panel panel-body">Các khối đều đang ẩn. Chọn Tùy chỉnh để hiển thị lại.</p>}
       {/* Gmail Auto-Forward Confirmation Banner */}
       {data?.pending_confirmations.map((ev) => {

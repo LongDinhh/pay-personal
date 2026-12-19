@@ -1,3 +1,4 @@
+import { CardActivityPanel } from '../components/CardActivity';
 import { useEffect, useState, type FormEvent } from 'react';
 import { CreditCard as CardIcon, Plus } from 'lucide-react';
 import {
@@ -188,7 +189,7 @@ export function CreditCardsView() {
   }, [loadVersion]);
 
   async function remove({ id, revision, card }: CreditCardRecord) {
-    if (!window.confirm('Xóa thẻ ' + card.nickname + ' và lịch trả góp của thẻ này? Không thể hoàn tác.')) return;
+    if (!window.confirm('Xóa thẻ ' + card.nickname + ' và lịch trả góp nếu chưa có nguồn hoặc lịch sử? Không thể hoàn tác.')) return;
     setLoading(true);
     try {
       await requestJson(endpoint, { method: 'POST', body: JSON.stringify({ action: 'delete', id, revision }) });
@@ -215,12 +216,13 @@ export function CreditCardsView() {
     <>
       <section className="panel panel-body ledger-panel">
         <h2><CardIcon size={19} /> Thẻ tín dụng và trả góp</h2>
-        <p className="panel-sub">Theo dõi thủ công, không chuyển tiền hay ghi sổ giao dịch. Bản sao lưu sổ không gồm dữ liệu thẻ.</p>
+        <p className="panel-sub">Dư nợ và lịch trả góp cập nhật theo sao kê. Đối soát thẻ ở bên dưới; không tạo thêm giao dịch tiền.</p>
         <div className="ledger-actions">
           <button className="btn btn-primary" onClick={() => setEditor(null)}><Plus size={16} /> Thêm thẻ</button>
           <button className="btn" onClick={() => setLoadVersion(loadVersion + 1)}>Tải lại</button>
         </div>
       </section>
+      <CardActivityPanel cards={cards} revision={loadVersion} />
       {cards.map((item) => (
         <article className="panel panel-body ledger-panel" key={item.id}>
           <h2 style={{ overflowWrap: 'anywhere' }}>{item.card.nickname} · {item.card.issuer} •••• {item.card.last4}</h2>

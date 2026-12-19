@@ -1,3 +1,5 @@
+import { cardIntakeEnabled, captureCardNotice } from './credit-card-activity';
+import { cardNoticeTail, splitCardNotices } from '../shared/credit-card-notices';
 import { internalAccountIdentity } from '../shared/internal-transfers';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import PostalMime from 'postal-mime';
@@ -1366,7 +1368,15 @@ export async function ingestWebhookJson(params: {
     const freeText = String(
       body.message || body.text || body.body || body.content || body.description || '',
     );
-    const segments = splitNotificationBatch(freeText);
+    const cardContext = {payload:body,authenticated:params.staffIngress === true && !params.origin};
+    const hasCard = cardNoticeTail(freeText) && await cardIntakeEnabled(db);
+    const segments = hasCard
+      ? splitCardNotices(freeText).flatMap(segment=>cardNoticeTail(segment) ? [segment] : splitNotificationBatch(segment))
+      : splitNotificationBatch(freeText);
+    if (segments.length <= 1) {
+      const card = await captureCardNotice(db,{...cardContext,text:freeText});
+      if (card) { invalidateDashboardCache(db); return card; }
+    }
     if (segments.length > 1) {
       const rawTitleHint = String(body.title || body.subject || '').trim();
       const isGenericIosTitle = /^(?:i\s*phone|ios(?:\s+shortcut)?|ph[ií]m\s+t[aắ]t|shortcuts?)$/i.test(rawTitleHint);
@@ -1400,6 +1410,8 @@ export async function ingestWebhookJson(params: {
       const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
       for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
+        const card = await captureCardNotice(db,{...cardContext,text:seg});
+        if (card) { invalidateDashboardCache(db); outcomes.push(card); continue; }
         const segUni = await tryUniversalRulesOverride({
           db,
           payload: { ...body, message: seg, text: seg },
@@ -1999,6 +2011,10 @@ export async function reparseInboundEventWithAi(params: {
         text = row.payload_json;
       }
     }
+  }
+
+  if (cardNoticeTail(text) && await cardIntakeEnabled(db)) {
+    return {ok:false,status:'skipped',used_ai:false,message:'Thông báo thẻ phải đối soát trong sổ thẻ; không phát lại vào sổ tiền.'};
   }
 
   const regexParsed = parseBankNotification({

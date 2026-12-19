@@ -14,6 +14,7 @@ const scopeSQL = `SELECT t.id,t.amount,t.transaction_type,t.transaction_date,t.c
   t.description,t.reference_code,p.identity proof FROM transactions t
   LEFT JOIN internal_transfer_attested p ON p.transaction_id=t.id
   WHERE transaction_date BETWEEN ? AND ? AND amount>0 AND ${txSource}
+    AND NOT EXISTS(SELECT 1 FROM credit_card_activity WHERE cash_tx_id=t.id)
   ORDER BY transaction_date,id LIMIT ${maxRows+1}`;
 function must(value: unknown, message: string): asserts value {
   if (!value) throw new TransferInputError(message);
@@ -92,7 +93,8 @@ export async function listInternalTransfers(db: D1Database, input: Record<string
       substr(d.account_number,-4) debit_last4,substr(c.account_number,-4) credit_last4
     FROM internal_transfer_pairs p
     JOIN transactions d ON d.id=p.debit_id JOIN transactions c ON c.id=p.credit_id
-    WHERE p.status=? AND p.id<? AND (p.status<>'pending' OR NOT EXISTS (
+    WHERE p.status=? AND p.id<? AND (p.status<>'pending' OR NOT EXISTS (SELECT 1 FROM credit_card_activity WHERE cash_tx_id IN(p.debit_id,p.credit_id)))
+    AND (p.status<>'pending' OR NOT EXISTS (
       SELECT 1 FROM internal_transfer_pairs taken WHERE taken.status='matched'
         AND (taken.debit_id=p.debit_id OR taken.credit_id=p.credit_id)))
     ORDER BY p.id DESC LIMIT ?`).bind(status,before,Number(limit)+1).all<Pair>();
@@ -161,7 +163,9 @@ async function matchPair(db:D1Database,id:number,rev:number,reason:string) {
   const result=await db.prepare(`UPDATE internal_transfer_pairs SET status='matched',reason=?,updated_at=?,
     prior_debit=(SELECT exclude_from_report FROM transactions WHERE id=debit_id),
     prior_credit=(SELECT exclude_from_report FROM transactions WHERE id=credit_id)
-    WHERE id=? AND status='pending' AND (SELECT revision FROM internal_transfer_revision WHERE id=1)=?`)
+    WHERE id=? AND status='pending'
+    AND NOT EXISTS(SELECT 1 FROM credit_card_activity WHERE cash_tx_id IN(debit_id,credit_id))
+    AND (SELECT revision FROM internal_transfer_revision WHERE id=1)=?`)
     .bind(reason,new Date().toISOString(),id,rev).run();
   if(result.meta.changes) invalidateDashboardCache(db);
   return !!result.meta.changes;
